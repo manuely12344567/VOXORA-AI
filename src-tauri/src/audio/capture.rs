@@ -41,11 +41,11 @@ where
     F: Fn(&[f32]) + Send + 'static,
 {
     // Le loopback utilise la config d'entrée du device de sortie (mix format partagé).
-    // sample_format vit sur SupportedStreamConfig, pas sur StreamConfig (correction CI).
+    // cpal: sample_format est un champ PRIVÉ de SupportedStreamConfig -> méthode sample_format().
     let supported = device
         .default_input_config()
         .context("config d'entrée introuvable sur le device de sortie (loopback)")?;
-    let sample_format = supported.sample_format;
+    let sample_format = supported.sample_format();
     let config: StreamConfig = supported.into();
 
     let err_fn = |e: cpal::StreamError| tracing::error!("erreur flux loopback: {e}");
