@@ -1,0 +1,82 @@
+// voxora.proto — Contrat inter-processus VOXORA AI
+// Transport : gRPC sur 127.0.0.1, token d'authentification généré par run.
+// Tous les timestamps en ms (référence = AudioClock, échantillons depuis démarrage).
+
+syntax = "proto3";
+
+package voxora;
+
+// ───────────────────────── ASR ─────────────────────────
+service AsrService {
+  // Streaming bidirectionnel : PCM in, hypothèses out.
+  rpc StreamRecognize(stream AsrRequest) returns (stream AsrResponse);
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+message AsrRequest {
+  bytes  pcm_16k_mono_f32 = 1; // chunk audio 16 kHz mono float32
+  int64  seq_id           = 2; // identifiant de segment incrémental
+  bool   is_final_chunk   = 3; // fin de la parole du segment
+  string engine           = 4; // "moonshine-small" | "parakeet-v3" | "auto"
+}
+
+message AsrResponse {
+  string text        = 1; // transcription
+  bool   is_partial  = 2; // true = provisoire, false = confirmé
+  int64  t_start_ms  = 3; // début du segment (VAD)
+  int64  t_end_ms    = 4; // fin du segment
+  float  confidence  = 5; // 0..1
+  int64  seq_id      = 6; // correspond au request
+  string engine      = 7; // moteur ayant produit la réponse
+}
+
+// ───────────────────────── MT ─────────────────────────
+service MtService {
+  rpc Translate(MtRequest) returns (MtResponse);
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+message MtRequest {
+  string text_src   = 1; // texte source (anglais)
+  string src_lang   = 2; // "en"
+  string tgt_lang   = 3; // "fr"
+  string prev_seg   = 4; // segment précédent (contexte glissant)
+  string glossary   = 5; // paires nom:traduction, une par ligne
+  int64  seq_id     = 6;
+}
+
+message MtResponse {
+  string text_tgt   = 1; // traduction
+  float  chrf       = 2; // score de confiance (optionnel)
+  int64  seq_id     = 3;
+}
+
+// ───────────────────────── TTS ─────────────────────────
+service TtsService {
+  // Unary-in, stream-out : texte -> chunks PCM.
+  rpc Synthesize(TtsRequest) returns (stream TtsChunk);
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+message TtsRequest {
+  string text    = 1;
+  string voice   = 2; // "leo-f" | "hugo-m" | "kokoro-ff-siwis"
+  float  speed   = 3; // 0.9 .. 1.1 (borné)
+  float  volume  = 4; // 0 .. 1
+  int64  seq_id  = 5;
+}
+
+message TtsChunk {
+  bytes  pcm_22k_mono_s16 = 1; // 22050 Hz mono int16
+  bool   is_first         = 2;
+  bool   is_last          = 3;
+  int64  seq_id           = 4;
+}
+
+// ──────────────────── Commun ────────────────────
+message HealthRequest { string token = 1; }
+message HealthResponse {
+  bool   alive = 1;
+  string engine_version = 2;
+  string model_loaded  = 3;
+}

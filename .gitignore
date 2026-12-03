@@ -1,0 +1,51 @@
+# VOXORA AI — .gitignore
+# Standard, compatible GitKraken. Ignore les artefacts dérivés, jamais les sources.
+
+# ─── Rust / Tauri ───
+/target/
+/src-tauri/target/
+/src-tauri/gen/
+
+# ─── Node / frontend ───
+node_modules/
+dist/
+.svelte-kit/
+.vite/
+*.tsbuildinfo
+
+# ─── Python (sidecars / benchmark) ───
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+
+# ─── Modèles IA (téléchargés, jamais versionnés) ───
+models/
+*.onnx
+*.bin
+*.gguf
+*.tflite
+
+# ─── Logs & résultats de benchmark volumineux ───
+*.log
+benchmark/results/
+logs/
+
+# ─── Secrets / env ───
+.env
+.env.*
+*.key
+*.pem
+secrets.toml
+
+# ─── OS / éditeur ───
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# ─── Arena / sandbox ───
+.arena/
+.cache/
+.local/

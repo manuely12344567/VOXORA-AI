@@ -1,0 +1,43 @@
+flowchart LR
+    subgraph CAPTURE["Capture temps réel (Rust/cpal)"]
+        YT[YouTube / App] -->|WASAPI Loopback| LOOP[Loopback 48k stéréo]
+        LOOP --> RB[(ring buffer lock-free)]
+        RB --> RES[Resample 16k mono]
+        RES --> VAD[Silero VAD]
+    end
+
+    VAD -->|"chunks 200ms (seq_id)"| ASR
+
+    subgraph ASR_SVC["voxora-asr (sherpa-onnx)"]
+        ASR[Moonshine Small INT8<br/>partiels→finals]
+        PAR[Parakeet 0.6B INT8<br/>confirmation segment fermé]
+        ASR -.->|final| PAR
+    end
+
+    ASR -->|partial+final| SEG{Segmentation & État}
+    PAR -->|confirmed| SEG
+    SEG -->|final only| MT
+
+    subgraph MT_SVC["voxora-mt (CTranslate2)"]
+        MT[opus-mt-en-fr INT8<br/>contexte glissant 2 phrases]
+    end
+
+    MT -->|texte FR| TTS
+
+    subgraph TTS_SVC["voxora-tts (Piper/Kokoro)"]
+        TTS[Piper siwis/tom<br/>RTF x8, 1re ~200ms]
+    end
+
+    TTS -->|chunks PCM| OUT[(jitter 120ms<br/>crossfade 20ms)]
+    OUT -->|Doublage/Superposée| SPK[Haut-parleurs]
+
+    SEG -->|confirmés| SUB[Subtitles → React]
+    TTS -->|état| PERF[Performance Center]
+
+    %% anti-boucle
+    TTS -.->|"mute 250ms + corrélation spectrale"| LOOP
+
+    classDef live fill:#22D3EE22,stroke:#22D3EE;
+    classDef ai fill:#8B5CF622,stroke:#8B5CF6;
+    class LOOP,RES,VAD,SEG,OUT live;
+    class ASR,PAR,MT,TTS ai;

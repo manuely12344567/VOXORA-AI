@@ -1,0 +1,117 @@
+# models.toml — Registre des modèles VOXORA AI
+# Tout téléchargement passe par URL officielle + SHA-256 + vérification licence.
+# Stockage : %LOCALAPPDATA%\VOXORA\models\<engine>\<id>\
+# Aucun modèle n'est chargé simultanément au-delà d'un ASR + un MT + une voix TTS.
+
+[asr.moonshine_small]
+engine       = "sherpa-onnx"
+id           = "moonshine-small-int8"
+lang         = "en"
+size_bytes   = 262144000            # ~250 Mo INT8
+ram_mb       = 350
+license      = "MIT"
+license_ok   = true                 # commercial OK
+url          = "https://huggingface.co/neeto12/Moonshine-v2-onnx/resolve/main/..."  # à figer (officiel sherpa-onnx)
+sha256       = "TODO_FILL_AFTER_DOWNLOAD"
+profiles     = ["eco", "balanced", "quality"]
+streaming    = true
+default_for  = ["balanced", "quality"]
+
+[asr.parakeet_06b]
+engine       = "sherpa-onnx"
+id           = "parakeet-tdt-0.6b-v3-int8"
+lang         = "en"
+size_bytes   = 671088640            # ~640 Mo INT8
+ram_mb       = 750
+license      = "CC-BY-4.0"
+license_ok   = true                 # attribution requise
+url          = "https://huggingface.co/.../parakeet-tdt-0.6b-v3/..."
+sha256       = "TODO_FILL_AFTER_DOWNLOAD"
+profiles     = ["balanced", "quality"]
+streaming    = false                # confirmation par phrase
+role         = "confirmation"
+
+[asr.whisper_small]
+engine       = "faster-whisper"
+id           = "whisper-small-int8"
+lang         = "multi"
+size_bytes   = 507510784
+ram_mb       = 1477
+license      = "MIT"
+license_ok   = true
+url          = "https://huggingface.co/Systran/faster-whisper-small/..."
+sha256       = "TODO_FILL_AFTER_DOWNLOAD"
+profiles     = ["balanced", "quality"]
+streaming    = false
+role         = "fallback_multilingual"
+
+[mt.opus_mt_en_fr]
+engine       = "ctranslate2"
+id           = "opus-mt-en-fr-int8"
+lang_pair    = "en-fr"
+size_bytes   = 89128960             # ~85 Mo
+ram_mb       = 300
+license      = "Apache-2.0 / CC-BY"
+license_ok   = true
+url          = "https://huggingface.co/Helsinki-NLP/opus-mt-en-fr/..."
+sha256       = "TODO_FILL_AFTER_DOWNLOAD"
+profiles     = ["eco", "balanced", "quality"]
+default_for  = ["eco", "balanced", "quality"]
+
+[mt.nllb_600m]
+engine       = "ctranslate2"
+id           = "nllb-200-distilled-600M-int8"
+lang_pair    = "multi"
+size_bytes   = 2516582400           # ~2.4 Go fp32 / 600 Mo int8
+ram_mb       = 600                  # chargé INT8
+license      = "CC-BY-NC-4.0"
+license_ok   = false                # ⚠️ NON COMMERCIAL — jamais bundlé, option explicite
+url          = "https://huggingface.co/facebook/nllb-200-distilled-600M/..."
+sha256       = "TODO_FILL_AFTER_DOWNLOAD"
+profiles     = ["quality"]
+default_for  = []
+note         = "Qualité supérieure EN→FR mais licence non commerciale. Bloqué à l'install par avertissement."
+
+[tts.piper_lea]
+engine       = "piper"
+id           = "fr_FR-siwis-medium"
+voice        = "lea-f"
+size_bytes   = 67108864             # ~64 Mo
+ram_mb       = 200
+license      = "CC-BY-4.0"          # voix
+engine_license = "GPL-3.0"          # moteur Piper — exécuté en processus séparé (R-04)
+license_ok   = true                 # sous conditions d'agrégation
+url          = "https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/siwis/medium/..."
+sha256       = "TODO_FILL_AFTER_DOWNLOAD"
+profiles     = ["balanced", "quality"]
+default_for  = ["balanced", "quality"]
+rtf          = 8.3
+
+[tts.piper_hugo]
+engine       = "piper"
+id           = "fr_FR-tom-medium"
+voice        = "hugo-m"
+size_bytes   = 67108864
+ram_mb       = 200
+license      = "AGPLv3"             # voix tom ⚠️ — audit requis, sinon fallback upmc
+engine_license = "GPL-3.0"
+license_ok   = false                # à valider juridiquement avant bundle
+url          = "https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/tom/medium/..."
+sha256       = "TODO_FILL_AFTER_DOWNLOAD"
+profiles     = ["balanced", "quality"]
+default_for  = []
+note         = "Voix homme. Si AGPL bloque la distribution, utiliser fr_FR-upmc-medium (à vérifier)."
+
+[tts.kokoro_ff_siwis]
+engine       = "kokoro"
+id           = "kokoro-82M-ff-siwis"
+voice        = "ff_siwis"
+size_bytes   = 341835776            # ~326 Mo
+ram_mb       = 1200
+license      = "Apache-2.0"
+license_ok   = true
+url          = "https://huggingface.co/hexgrad/Kokoro-82M/..."
+sha256       = "TODO_FILL_AFTER_DOWNLOAD"
+profiles     = ["quality"]
+default_for  = []
+note         = "Plus naturel mais RTF x0.9 (trop lent CPU modeste). Gated sur >= 8 cœurs + 16 Go RAM."
