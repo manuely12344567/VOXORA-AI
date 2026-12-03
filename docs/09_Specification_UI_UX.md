@@ -30,8 +30,9 @@ Version 1.0 · 3 décembre 2026 · Phase 1
 - Sauvegarde préférences (persistées, réutilisées au démarrage).
 
 ## Écran 4 — AI Model Manager
-- Liste des modèles (ASR / MT / TTS) : nom, taille, langues, statut (installé / à télécharger / en cours), progression %, RAM requise.
-- Sélection du moteur actif par maillon (dropdown). Suppression de modèles (libère disque).
+- Liste des modèles (ASR / MT / TTS) : nom, taille, langues, statut (installé / à télécharger / **importé** / en cours), progression %, RAM requise.
+- **Importer un modèle** : bouton → dialogue natif fichier/dossier → choix du type (ASR/MT/TTS) et du moteur → SHA-256 optionnel → acceptation licence → « Vérifier & ajouter ». Les modèles importés portent un badge « Importé » et ne sont **jamais re-téléchargés**. Voir `docs/10_Model_Import_Spec.md`.
+- Sélection du moteur actif par maillon (dropdown). Suppression de modèles (libère disque, y compris les imports).
 - **Vérification d'intégrité** : SHA-256 + licence affichée (avertissement bloquant si CC-BY-NC comme NLLB).
 - Sources : URLs officielles (HF / sherpa releases), TLS, reprise téléchargement.
 - Compatibilité profil : badge « recommandé pour votre matériel ».

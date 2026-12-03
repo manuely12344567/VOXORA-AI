@@ -3,6 +3,21 @@
 # Stockage : %LOCALAPPDATA%\VOXORA\models\<engine>\<id>\
 # Aucun modèle n'est chargé simultanément au-delà d'un ASR + un MT + une voix TTS.
 
+# ───────────────────────── IMPORT MANUEL (nouveau) ─────────────────────────
+# L'utilisateur peut fournir SES PROPRES poids (téléchargés depuis n'importe
+# quelle source fiable) via le bouton « Importer un modèle » du Model Manager.
+# Un modèle importé porte `imported = true` + `local_path` et est JAMAIS
+# re-téléchargé. VOXORA vérifie quand même, si fourni, le SHA-256 et la licence,
+# et refuse un format non reconnu pour le moteur choisi.
+# Les imports sont aussi persistés dans imported_models.toml (généré), pour ne pas
+# écraser ce registre de base lors d'une mise à jour. Voir docs/10_Model_Import_Spec.md.
+
+[settings]
+models_dir = "%LOCALAPPDATA%/VOXORA/models"
+allow_manual_import = true
+verify_sha256_if_provided = true
+require_license_acceptance = true
+
 [asr.moonshine_small]
 engine       = "sherpa-onnx"
 id           = "moonshine-small-int8"
@@ -13,6 +28,8 @@ license      = "MIT"
 license_ok   = true                 # commercial OK
 url          = "https://huggingface.co/neeto12/Moonshine-v2-onnx/resolve/main/..."  # à figer (officiel sherpa-onnx)
 sha256       = "TODO_FILL_AFTER_DOWNLOAD"
+source       = "official"
+imported     = false
 profiles     = ["eco", "balanced", "quality"]
 streaming    = true
 default_for  = ["balanced", "quality"]
@@ -27,6 +44,8 @@ license      = "CC-BY-4.0"
 license_ok   = true                 # attribution requise
 url          = "https://huggingface.co/.../parakeet-tdt-0.6b-v3/..."
 sha256       = "TODO_FILL_AFTER_DOWNLOAD"
+source       = "official"
+imported     = false
 profiles     = ["balanced", "quality"]
 streaming    = false                # confirmation par phrase
 role         = "confirmation"
@@ -41,6 +60,8 @@ license      = "MIT"
 license_ok   = true
 url          = "https://huggingface.co/Systran/faster-whisper-small/..."
 sha256       = "TODO_FILL_AFTER_DOWNLOAD"
+source       = "official"
+imported     = false
 profiles     = ["balanced", "quality"]
 streaming    = false
 role         = "fallback_multilingual"
@@ -55,6 +76,8 @@ license      = "Apache-2.0 / CC-BY"
 license_ok   = true
 url          = "https://huggingface.co/Helsinki-NLP/opus-mt-en-fr/..."
 sha256       = "TODO_FILL_AFTER_DOWNLOAD"
+source       = "official"
+imported     = false
 profiles     = ["eco", "balanced", "quality"]
 default_for  = ["eco", "balanced", "quality"]
 
@@ -68,6 +91,8 @@ license      = "CC-BY-NC-4.0"
 license_ok   = false                # ⚠️ NON COMMERCIAL — jamais bundlé, option explicite
 url          = "https://huggingface.co/facebook/nllb-200-distilled-600M/..."
 sha256       = "TODO_FILL_AFTER_DOWNLOAD"
+source       = "official"
+imported     = false
 profiles     = ["quality"]
 default_for  = []
 note         = "Qualité supérieure EN→FR mais licence non commerciale. Bloqué à l'install par avertissement."
@@ -83,6 +108,8 @@ engine_license = "GPL-3.0"          # moteur Piper — exécuté en processus s�
 license_ok   = true                 # sous conditions d'agrégation
 url          = "https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/siwis/medium/..."
 sha256       = "TODO_FILL_AFTER_DOWNLOAD"
+source       = "official"
+imported     = false
 profiles     = ["balanced", "quality"]
 default_for  = ["balanced", "quality"]
 rtf          = 8.3
@@ -98,6 +125,8 @@ engine_license = "GPL-3.0"
 license_ok   = false                # à valider juridiquement avant bundle
 url          = "https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/tom/medium/..."
 sha256       = "TODO_FILL_AFTER_DOWNLOAD"
+source       = "official"
+imported     = false
 profiles     = ["balanced", "quality"]
 default_for  = []
 note         = "Voix homme. Si AGPL bloque la distribution, utiliser fr_FR-upmc-medium (à vérifier)."
@@ -112,6 +141,27 @@ license      = "Apache-2.0"
 license_ok   = true
 url          = "https://huggingface.co/hexgrad/Kokoro-82M/..."
 sha256       = "TODO_FILL_AFTER_DOWNLOAD"
+source       = "official"
+imported     = false
 profiles     = ["quality"]
 default_for  = []
 note         = "Plus naturel mais RTF x0.9 (trop lent CPU modeste). Gated sur >= 8 cœurs + 16 Go RAM."
+
+# ───────────────────────── EXEMPLE D'IMPORT MANUEL ─────────────────────────
+# (Les vrais imports sont écrits ici ou dans imported_models.toml par le Model Manager.)
+#
+# [imported.my_whisper_base]
+# engine       = "faster-whisper"
+# id           = "whisper-base-imported"
+# lang         = "multi"
+# size_bytes   = 0                # déduit du fichier fourni
+# ram_mb       = 800
+# license      = "MIT"
+# license_ok   = true
+# url          = ""               # vide = aucun téléchargement automatique
+# sha256       = ""               # rempli si l'utilisateur le fournit
+# local_path   = "C:/Users/.../whisper-base"
+# source       = "local-import"
+# imported     = true
+# profiles     = ["balanced", "quality"]
+# default_for  = []

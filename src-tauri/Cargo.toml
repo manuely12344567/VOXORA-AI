@@ -1,0 +1,29 @@
+[package]
+name = "voxora-ai"
+version = "0.1.0"
+description = "VOXORA AI — Real-time universal voice translator"
+edition = "2021"
+rust-version = "1.77"
+default-run = "voxora-ai"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tokio = { version = "1", features = ["full"] }
+cpal = "0.16"
+rubato = "0.14"
+rtrb = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow = "1"
+thiserror = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+# active par défaut, retiré en release pour alléger si besoin
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

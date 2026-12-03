@@ -97,10 +97,11 @@ service TtsService { rpc Synthesize(TtsRequest) returns (stream TtsChunk); }
 
 ## 4. Gestion des modèles (Model Manager)
 
-- Registre statique `models.toml` : id, moteur, taille, SHA-256, licence, URL officielle (Hugging Face / GitHub Releases sherpa-onnx), RAM requise, profils compatibles.
-- Téléchargement : reprise partielle, vérification SHA-256 **avant** extraction, licence affichée et acceptée par l'utilisateur (bloquant pour NLLB CC-BY-NC).
-- Stockage : `%LOCALAPPDATA%\VOXORA\models\<engine>\<model>\`. Jamais de chargement simultané de tous les modèles : le Rust core charge **un seul ASR + un seul MT + une seule voix TTS** à la fois (voir 05_Profils).
-- Mise à jour : vérification de version au démarrage (optionnel, désactivable, hors-ligne par défaut).
+- Registre statique `models.toml` (+ `imported_models.toml` généré) : id, moteur, taille, SHA-256, licence, URL officielle (Hugging Face / GitHub Releases sherpa-onnx), RAM requise, profils compatibles, et désormais `source` (`official` | `local-import`) + `imported`.
+- **Téléchargement automatique** : reprise partielle, vérification SHA-256 **avant** extraction, licence affichée et acceptée par l'utilisateur (bloquant pour NLLB CC-BY-NC).
+- **Import manuel (nouveau)** : l'utilisateur peut fournir ses propres poids (téléchargés depuis n'importe quelle source fiable) via le bouton « Importer un modèle » du Model Manager. Le modèle importé reçoit `imported = true` + `local_path` et est **jamais re-téléchargé**. VOXORA vérifie quand même, si fourni, le SHA-256 et la licence, et refuse un format non reconnu pour le moteur choisi. Voir `docs/10_Model_Import_Spec.md`.
+- Stockage : `%LOCALAPPDATA%\VOXORA\models\<engine>\<model>\` (ou le `local_path` fourni pour un import). Jamais de chargement simultané de tous les modèles : le Rust core charge **un seul ASR + un seul MT + une seule voix TTS** à la fois (voir 05_Profils).
+- Mise à jour : vérification de version au démarrage (optionnel, désactivable, hors-ligne par défaut). Les imports ne sont jamais écrasés par une MAJ du registre de base.
 
 ## 5. Sécurité & confidentialité
 
