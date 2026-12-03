@@ -4,24 +4,18 @@
 //! (gestion multi-canaux, planification temporelle, chunk sizes).
 
 use anyhow::Result;
-use rubato::{
-    FftFixedOut, Resampler, SincInterpolationParameters, SincInterpolationType, WindowFunction,
-};
+use rubato::{FftFixedOut, Resampler};
 
 pub struct Resampler16k {
     resampler: FftFixedOut<f32>,
 }
 
 impl Resampler16k {
+    /// rubato 0.14.1 : `FftFixedOut::new(in, out, chunk_size_out, sub_chunks, nbr_channels)`
+    /// n'accepte PAS de paramètres sinc (utilise les défauts internes).
+    /// 1 canal car on downmixe en mono avant resampling.
     pub fn new(in_sr: u32, out_sr: u32, chunk_frames: usize) -> Result<Self> {
-        let params = SincInterpolationParameters {
-            sinc_len: 256,
-            f_cutoff: 0.95,
-            interpolation: SincInterpolationType::Cubic,
-            oversampling_factor: 256,
-            window: WindowFunction::BlackmanHarris(8),
-        };
-        let resampler = FftFixedOut::new(in_sr as usize, out_sr as usize, chunk_frames, 2, params)?;
+        let resampler = FftFixedOut::new(in_sr as usize, out_sr as usize, chunk_frames, 2, 1)?;
         Ok(Self { resampler })
     }
 

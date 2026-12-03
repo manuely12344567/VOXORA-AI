@@ -29,7 +29,7 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct TomlImported {
     imported: Vec<ImportedModel>,
 }

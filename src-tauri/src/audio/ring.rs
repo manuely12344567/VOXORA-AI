@@ -2,7 +2,7 @@
 //! Allocation-free dans le callback : on pousse des f32 depuis le flux audio,
 //! le consommateur (resample/VAD) lit côté autre thread.
 
-use rtrb::{PopError, PushError, RingBuffer};
+use rtrb::{PopError, RingBuffer};
 
 pub struct AudioRing {
     pub producer: rtrb::Producer<f32>,
