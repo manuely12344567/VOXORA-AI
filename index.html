@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VOXORA AI — Prototype Phase 2</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #12121a;
+        --panel: #1b1b26;
+        --accent: #e94560;
+        --text: #e8e8ef;
+        --muted: #9a9aad;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: "Segoe UI", system-ui, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        padding: 24px;
+      }
+      h1 { font-size: 20px; margin: 0 0 4px; }
+      h1 span { color: var(--accent); }
+      .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+      .card {
+        background: var(--panel);
+        border: 1px solid #2a2a3a;
+        border-radius: 10px;
+        padding: 16px;
+        margin-bottom: 16px;
+      }
+      .card h2 { font-size: 14px; margin: 0 0 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+      .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+      label { font-size: 13px; color: var(--muted); }
+      select, input[type="text"] {
+        background: #101018;
+        color: var(--text);
+        border: 1px solid #34344a;
+        border-radius: 6px;
+        padding: 6px 8px;
+        font-size: 13px;
+      }
+      button {
+        background: var(--accent);
+        color: #fff;
+        border: 0;
+        border-radius: 6px;
+        padding: 8px 14px;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      button.secondary { background: #34344a; }
+      button:disabled { opacity: 0.5; cursor: wait; }
+      #log {
+        font-family: Consolas, monospace;
+        font-size: 12px;
+        white-space: pre-wrap;
+        word-break: break-all;
+        background: #0d0d13;
+        border-radius: 6px;
+        padding: 10px;
+        min-height: 120px;
+        max-height: 300px;
+        overflow-y: auto;
+        margin: 0;
+      }
+      .warn {
+        font-size: 12px;
+        color: #e8b04b;
+        border-left: 3px solid #e8b04b;
+        padding-left: 8px;
+        margin-top: 10px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1><span>VOXORA</span> AI — Prototype Phase 2</h1>
+    <div class="sub">Capture système (WASAPI loopback) + import manuel de modèles. Aucun moteur IA branché pour l'instant.</div>
+
+    <div class="card">
+      <h2>Santé du backend</h2>
+      <div class="row">
+        <button id="ping">Tester la connexion (ping)</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Importer un modèle (fichiers téléchargés par vos soins)</h2>
+      <div class="row">
+        <label for="kind">Type</label>
+        <select id="kind">
+          <option value="asr">ASR (reconnaissance)</option>
+          <option value="mt">MT (traduction)</option>
+          <option value="tts">TTS (synthèse)</option>
+        </select>
+        <label for="engine">Moteur</label>
+        <select id="engine">
+          <option value="sherpa-onnx">sherpa-onnx</option>
+          <option value="faster-whisper">faster-whisper (CTranslate2)</option>
+          <option value="ctranslate2">ctranslate2</option>
+          <option value="piper">Piper</option>
+          <option value="kokoro">Kokoro</option>
+          <option value="pocket-tts">pocket-tts</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="sha">SHA-256 (optionnel)</label>
+        <input id="sha" type="text" size="40" placeholder="empressement fourni par le site source…" />
+      </div>
+      <div class="row">
+        <label for="license">Licence (optionnel)</label>
+        <input id="license" type="text" size="24" placeholder="ex. MIT, Apache-2.0…" />
+        <label><input id="copy" type="checkbox" checked /> Copier dans VOXORA</label>
+      </div>
+      <div class="row">
+        <button id="importFile">Importer un fichier…</button>
+        <button id="importDir" class="secondary">Importer un dossier…</button>
+        <button id="listImported" class="secondary">Lister les importés</button>
+      </div>
+      <div class="warn">
+        Les modèles importés sont 100 % locaux : jamais re-téléchargés, jamais exécutés
+        (poids uniquement). Voir docs/10_Model_Import_Spec.md.
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Journal</h2>
+      <pre id="log"> prêt.</pre>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

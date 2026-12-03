@@ -1,5 +1,19 @@
 # src-tauri — Backend natif VOXORA AI (Rust + Tauri 2)
 
+## État (Phase 2 en cours)
+- **Frontend** : build Vite **vérifié** (`npm run build` OK, `dist/` généré).
+- **Icônes** : `icons/icon.png` + `icons/icon.ico` (6 tailles) générées.
+- **Rust** : **non compilé dans le sandbox agent (Linux sans cargo)**.
+  La compilation est déléguée à la CI GitHub Actions :
+  - job `windows-build` → `npx tauri build` (release **non signé**) + artefacts ;
+  - job `linux-check` → `cargo check` rapide.
+  → **Première action après mise en place du remote : pousser et attendre la CI** avant de dire « ça compile ».
+- **Import manuel** : backend implémenté (`src/models/mod.rs`, commandes Tauri
+  `import_model` / `list_imported_models`), frontend branché (boutons
+  « Importer un fichier… / dossier… »). Non testé runtime (voir docs/10).
+- **Cargo.lock** : absent (générable uniquement avec cargo) ; la CI le produira
+  — le committer ensuite pour des builds reproductibles.
+
 ## Phase 2 — Prototype audio (sans IA)
 
 Objectif de cette phase : **capturer le son système Windows en continu et de façon stable**, sans aucun moteur IA.

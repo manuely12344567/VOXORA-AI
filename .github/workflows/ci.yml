@@ -1,0 +1,84 @@
+# VOXORA AI — CI GitHub Actions
+# Objectif Phase 2 : valider que le backend Rust/Tauri COMPILE sur Windows
+# (le sandbox agent est Linux sans cargo) et sur Linux (cargo check rapide).
+#
+# ⚠️ La capture WASAPI n'est pas testable en CI (aucun device audio) :
+#    le test runtime (30 min stables, anti-boucle) reste MANUEL sur Windows.
+# ⚠️ Artefacts non signés (builds de CI uniquement, jamais présentés comme signés).
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # ─── Windows : build release complet + bundle installateur ───
+  windows-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Dépendances frontend
+        run: npm ci
+
+      - name: Build frontend (dist requis par generate_context!)
+        run: npm run build
+
+      - name: Build Rust + bundle (non signé)
+        run: npx tauri build
+
+      - name: Upload artefacts (unsigned)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voxora-windows-unsigned
+          path: src-tauri/target/release/bundle/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # ─── Linux : cargo check rapide (attrape les erreurs Rust tôt) ───
+  linux-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Dépendances système Tauri (webkit2gtk)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev pkg-config build-essential
+
+      - name: Dépendances frontend
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Cargo check
+        run: cargo check --manifest-path src-tauri/Cargo.toml

@@ -6,6 +6,7 @@
 
 pub mod audio;
 pub mod pipeline;
+pub mod models;
 
 #[tauri::command]
 fn ping() -> &'static str {
@@ -19,7 +20,11 @@ pub fn run() {
     tauri::Builder::default()
         // Nécessaire pour le dialogue « Importer un modèle » (Phase 4+).
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![ping])
+        .invoke_handler(tauri::generate_handler![
+            ping,
+            models::import_model,
+            models::list_imported_models
+        ])
         .setup(|app| {
             // PHASE 2 (à activer après validation Windows) :
             //   let dev = audio::capture::default_loopback_device()?;

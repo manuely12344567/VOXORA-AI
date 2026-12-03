@@ -20,8 +20,9 @@ __pycache__/
 venv/
 env/
 
-# ─── Modèles IA (téléchargés, jamais versionnés) ───
-models/
+# ─── Modèles IA (téléchargés, jamais versionnés) — racine uniquement,
+#     pour ne PAS ignorer les dossiers source type src-tauri/src/models/ ───
+/models/
 *.onnx
 *.bin
 *.gguf
