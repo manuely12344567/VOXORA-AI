@@ -24,7 +24,7 @@ Permettre à l'utilisateur d'utiliser **ses propres poids de modèles**, téléc
 | Contrôle | Règle | Échec |
 |---|---|---|
 | **Existence / lisibilité** | le chemin fourni existe et est lisible | « Chemin inaccessible » |
-| **Format moteur** | extension + structure attendus (ex. Piper : `model.onnx` + `config.json` + `phonemes.txt` ; CTranslate2 : `model.bin` + `vocabulary*` ; sherpa-onnx : `model.onnx` + `tokens.txt`) | « Format non reconnu pour <moteur> » |
+| **Format moteur** | extension + structure attendus (ex. Piper : `model.onnx` + `config.json` **ou** `<nom>.onnx.json` frère — format livré par rhasspy/piper-voices ; CTranslate2 : `model.bin` + `*.spm`/vocab ; sherpa-onnx : `*.onnx` + `tokens.txt`) | « Format non reconnu pour <moteur> » |
 | **Intégrité** | si SHA-256 fourni → calcul SHA-256 du(s) fichier(s) et comparaison | « SHA-256 ne correspond pas » |
 | **Licence** | si poids = CC-BY-NC / AGPL et que la distribution le refuse → blocage avec avertissement (comme NLLB) | « Licence incompatible avec l'usage prévu » |
 | **RAM profil** | estimation RAM vs profil actif ; si dépassement → avertissement, mais import autorisé (chargement refusé au run si saturé) | avertissement non bloquant |

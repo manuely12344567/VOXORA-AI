@@ -95,10 +95,17 @@ fn check_format(engine: &str, path: &Path) -> Result<()> {
             .iter()
             .any(|p| p.file_name().map_or(false, |n| n == name))
     };
+    // Piper accepte soit config.json, soit le fichier frère <nom>.onnx.json
+    // (c'est ce que livre rhasspy/piper-voices sur Hugging Face — corrigé après
+    // vérification des liens de téléchargement réels).
+    let has_onnx_json = files.iter().any(|p| {
+        p.file_name()
+            .map_or(false, |n| n.to_string_lossy().ends_with(".onnx.json"))
+    });
     match engine {
         "piper" => {
-            if !has_ext("onnx") || !has_name("config.json") {
-                bail!("Piper : model.onnx + config.json requis");
+            if !has_ext("onnx") || !(has_name("config.json") || has_onnx_json) {
+                bail!("Piper : model.onnx + config.json (ou <nom>.onnx.json) requis");
             }
         }
         "ctranslate2" | "faster-whisper" => {
