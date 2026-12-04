@@ -237,7 +237,9 @@ pub fn validate_and_import(req: ImportRequest) -> Result<ImportedModel> {
 /// Commande Tauri : import manuel de modèle.
 #[tauri::command]
 pub fn import_model(req: ImportRequest) -> std::result::Result<ImportedModel, String> {
-    validate_and_import(req).map_err(|e| e.to_string())
+    // {e:#} = chaîne anyhow complète (contexte + cause ex. « model.bin requis »)
+    // — e.to_string() seul n'affiche que le contexte de plus haut niveau.
+    validate_and_import(req).map_err(|e| format!("{e:#}"))
 }
 
 /// Commande Tauri : liste les modèles importés.

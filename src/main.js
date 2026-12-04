@@ -83,7 +83,7 @@ document.getElementById("listImported").addEventListener("click", (e) =>
     const list = await invoke("list_imported_models");
     log(
       list.length
-        ? list.map((m) => `• ${m.engine}/${m.kind} → ${m.local_path}`).join("\n")
+        ? list.map((m) => `• ${m.engine}/${m.type} → ${m.local_path}`).join("\n")
         : "aucun modèle importé pour l'instant."
     );
   })
