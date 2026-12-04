@@ -1,5 +1,10 @@
 # 09 — Spécification UI/UX — VOXORA AI
 
+> **Direction artistique (4 déc. 2026)** : le cahier visuel de référence est
+> `docs/11_Direction_Artistique.md` (tokens, composants, checklist) — inspiré
+> des captures `docs/assets/reference-ui-*.png`. Toute implémentation UI suit
+> 11 avant relecture de ce document.
+
 Version 1.0 · 3 décembre 2026 · Phase 1
 
 > Identité visuelle : **dark, technologique, minimaliste, premium** — s'inspire des captures fournies (Transcription Suite / Aetheria Analytics) : fonds quasi-noirs (#0B0E14), accents cyan (#22D3EE) et violet (#8B5CF6), panneaux à coins arrondis 16 px, typographie Inter / Geist, profondeur par ombres douces (pas de bordures dures partout). Indicateurs d'état = pastilles colorées, jamais de texte seul. Mode daltonien intégré.

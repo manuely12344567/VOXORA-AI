@@ -1,0 +1,9 @@
+{
+  "identifier": "default",
+  "description": "Permissions par défaut de VOXORA AI (fenêtre principale). Sans ce fichier, Tauri 2 refuse les commandes de plugin — le dialogue d'import ne s'ouvre pas.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "dialog:default"
+  ]
+}

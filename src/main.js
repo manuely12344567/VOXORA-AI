@@ -14,13 +14,27 @@ function log(msg) {
 
 async function withBusy(btn, fn) {
   btn.disabled = true;
+  hideErr();
   try {
     await fn();
   } catch (e) {
     log(`ERREUR: ${e}`);
+    showErr(String(e));
   } finally {
     btn.disabled = false;
   }
+}
+
+const errBanner = document.getElementById("errBanner");
+function showErr(msg) {
+  errBanner.style.display = "block";
+  errBanner.innerHTML =
+    `<b>Échec de l'opération.</b> ${msg}<br>` +
+    `<span style="opacity:.8">Si le dialogue ne s'ouvre pas : mettez à jour l'application ` +
+    `(le build v0.1.0 n'avait pas les permissions de dialogue — correctif dans v0.1.1+).</span>`;
+}
+function hideErr() {
+  errBanner.style.display = "none";
 }
 
 function importRequest(path) {
