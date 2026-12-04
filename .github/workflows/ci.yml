@@ -11,8 +11,13 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+
+# Nécessaire à la création de Release (gh release create/upload sur tag).
+permissions:
+  contents: write
 
 jobs:
   # ─── Windows : build release complet + bundle installateur ───
@@ -49,6 +54,36 @@ jobs:
           path: src-tauri/target/release/bundle/
           if-no-files-found: warn
           retention-days: 14
+
+      # Release automatique quand le push est un tag v* (gh = CLI officielle des runners).
+      - name: GitHub Release (tag v*)
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          msi=(src-tauri/target/release/bundle/msi/*.msi)
+          nsis=(src-tauri/target/release/bundle/nsis/*.exe)
+          assets=("${msi[@]}" "${nsis[@]}")
+          if [ ${#assets[@]} -eq 0 ]; then
+            echo "ERREUR: aucun installateur trouvé dans bundle/"; exit 1
+          fi
+          # Noms propres : VOXORA-AI-<tag>-x64(-en-US).(msi|exe)
+          mkdir -p release-assets
+          for f in "${msi[@]}"; do cp "$f" "release-assets/VOXORA-AI-${GITHUB_REF_NAME}-x64-en-US.msi"; done
+          for f in "${nsis[@]}"; do cp "$f" "release-assets/VOXORA-AI-${GITHUB_REF_NAME}-x64-setup.exe"; done
+          ls -la release-assets/
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release-assets/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" release-assets/* \
+              --title "VOXORA AI $GITHUB_REF_NAME" \
+              --prerelease \
+              --notes "Build CI automatique (Windows x64, **non signé**). Artefacts : installateur NSIS + MSI."
+          fi
+          echo "Release $GITHUB_REF_NAME publié."
 
   # ─── Linux : cargo check rapide (attrape les erreurs Rust tôt) ───
   linux-check:
