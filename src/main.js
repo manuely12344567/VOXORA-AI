@@ -2,6 +2,7 @@
 // Branche les commandes Rust : ping, import_model, list_imported_models.
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { listen } from "@tauri-apps/api/event";
 
 const logEl = document.getElementById("log");
 
@@ -73,3 +74,47 @@ document.getElementById("listImported").addEventListener("click", (e) =>
     );
   })
 );
+
+// ─── Capture système : statut live + événements VAD ───
+const cap = {
+  device: document.getElementById("capDevice"),
+  rmsBar: document.getElementById("capRmsBar"),
+  rms: document.getElementById("capRms"),
+  speaking: document.getElementById("capSpeaking"),
+  samples: document.getElementById("capSamples"),
+  events: document.getElementById("capEvents"),
+  dropped: document.getElementById("capDropped"),
+  err: document.getElementById("capErr"),
+};
+
+async function refreshStatus() {
+  try {
+    const s = await invoke("audio_status");
+    cap.device.textContent = s.error
+      ? `erreur capture`
+      : `${s.device} · ${s.rate_in} Hz · ${s.channels} ch`;
+    cap.rms.style.color = "#3ddc84";
+    cap.rmsBar.style.width = `${Math.min(100, s.rms * 400).toFixed(1)}%`;
+    cap.rms.textContent = s.rms.toFixed(3);
+    cap.speaking.textContent = s.speaking ? "▶ PAROLE" : "silence";
+    cap.speaking.style.background = s.speaking ? "#e94560" : "#34344a";
+    cap.samples.textContent = s.samples_16k.toLocaleString("fr-FR");
+    cap.events.textContent = String(s.events);
+    cap.dropped.textContent = String(s.dropped);
+    if (s.error) {
+      cap.err.style.display = "block";
+      cap.err.textContent = `Capture indisponible : ${s.error}`;
+    } else {
+      cap.err.style.display = "none";
+    }
+  } catch (e) {
+    /* statut indisponible transitoire */
+  }
+}
+setInterval(refreshStatus, 500);
+refreshStatus();
+
+listen("vad", (ev) => {
+  const t = (ev.payload.samples_16k / 16).toFixed(0); // ms approx
+  log(`VAD ${ev.payload.event} @${t} ms (rms=${ev.payload.rms.toFixed(3)})`);
+});

@@ -87,6 +87,28 @@
     </div>
 
     <div class="card">
+      <h2>Capture système (WASAPI loopback)</h2>
+      <div class="row">
+        <span id="capDevice" style="font-size:13px">démarrage…</span>
+      </div>
+      <div class="row">
+        <label style="width:70px">Niveau</label>
+        <div style="flex:1;background:#101018;border:1px solid #34344a;border-radius:4px;height:14px;overflow:hidden">
+          <div id="capRmsBar" style="height:100%;width:0%;background:#3ddc84;transition:width .15s"></div>
+        </div>
+        <span id="capRms" style="font-size:12px;color:var(--muted);width:70px;text-align:right">0.000</span>
+        <span id="capSpeaking"
+              style="font-size:12px;padding:2px 8px;border-radius:10px;background:#34344a">silence</span>
+      </div>
+      <div class="row" style="font-size:12px;color:var(--muted)">
+        <span id="capSamples">0</span> éch. 16 kHz ·
+        <span id="capEvents">0</span> transitions VAD ·
+        drops ring : <span id="capDropped">0</span>
+      </div>
+      <div class="warn" id="capErr" style="display:none"></div>
+    </div>
+
+    <div class="card">
       <h2>Importer un modèle (fichiers téléchargés par vos soins)</h2>
       <div class="row">
         <label for="kind">Type</label>

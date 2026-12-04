@@ -1,18 +1,20 @@
 # src-tauri — Backend natif VOXORA AI (Rust + Tauri 2)
 
-## État (Phase 2 en cours)
-- **Frontend** : build Vite **vérifié** (`npm run build` OK, `dist/` généré).
-- **Icônes** : `icons/icon.png` + `icons/icon.ico` (6 tailles) générées.
-- **Rust** : **non compilé dans le sandbox agent (Linux sans cargo)**.
-  La compilation est déléguée à la CI GitHub Actions :
-  - job `windows-build` → `npx tauri build` (release **non signé**) + artefacts ;
-  - job `linux-check` → `cargo check` rapide.
-  → **Première action après mise en place du remote : pousser et attendre la CI** avant de dire « ça compile ».
-- **Import manuel** : backend implémenté (`src/models/mod.rs`, commandes Tauri
-  `import_model` / `list_imported_models`), frontend branché (boutons
-  « Importer un fichier… / dossier… »). Non testé runtime (voir docs/10).
-- **Cargo.lock** : absent (générable uniquement avec cargo) ; la CI le produira
-  — le committer ensuite pour des builds reproductibles.
+## État (Phase 2 — capture branchée)
+- **Compilation : VALIDÉE par la CI** (run 47155513433, vert) :
+  `cargo check` Linux ✓ + `npx tauri build` Windows release ✓ (7 erreurs
+  corrigées au passage, voir historique git).
+- **Frontend** : build Vite vérifié (`npm run build` OK).
+- **Capture WASAPI branchée** dans `.setup()` : thread dédié possède le Stream
+  (capture → ring lock-free → resample 16 kHz (staging rubato) → VAD énergie →
+  stats atomiques + événement `vad` vers l'UI). Statut live dans l'app.
+- **Non testé runtime** : aucun périphérique audio dans le sandbox/CI.
+  → **Test manuel Windows** : 30 min stables, CPU < 5 % idle, anti-boucle R-01
+  (TTS FR en boucle → 0 faux anglais), reprise changement périphérique.
+- **Import manuel** : backend + UI branchés (`models::import_model`), testé
+  compilation seulement (voir docs/10).
+- **Artefact CI** : `voxora-windows-unsigned` (release non signé) à télécharger
+  depuis les Actions pour tout test sur Windows.
 
 ## Phase 2 — Prototype audio (sans IA)
 
