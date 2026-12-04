@@ -1,134 +1,98 @@
-// VOXORA AI — frontend minimal Phase 2/4 (scaffold, non testé sous Windows).
-// Branche les commandes Rust : ping, import_model, list_imported_models.
-import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
-import { listen } from "@tauri-apps/api/event";
+// ============================================================
+// VOXORA AI — shell + routeur (Phase 3 : interface premium)
+// ============================================================
+import "./style.css";
+import {
+  state, on, initCore, toggleCapture, hideErr, typesPresent,
+} from "./core.js";
+import { mount as mountDashboard } from "./views/dashboard.js";
+import { mount as mountModels } from "./views/models.js";
+import { mount as mountLive } from "./views/live.js";
+import { mount as mountVoice } from "./views/voice.js";
+import { mount as mountPerf } from "./views/perf.js";
+import { mount as mountSettings } from "./views/settings.js";
 
-const logEl = document.getElementById("log");
-
-function log(msg) {
-  const t = new Date().toLocaleTimeString();
-  logEl.textContent += `\n[${t}] ${msg}`;
-  logEl.scrollTop = logEl.scrollHeight;
-}
-
-async function withBusy(btn, fn) {
-  btn.disabled = true;
-  hideErr();
-  try {
-    await fn();
-  } catch (e) {
-    log(`ERREUR: ${e}`);
-    showErr(String(e));
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-const errBanner = document.getElementById("errBanner");
-function showErr(msg) {
-  errBanner.style.display = "block";
-  errBanner.innerHTML =
-    `<b>Échec de l'opération.</b> ${msg}<br>` +
-    `<span style="opacity:.8">Si le dialogue ne s'ouvre pas : mettez à jour l'application ` +
-    `(le build v0.1.0 n'avait pas les permissions de dialogue — correctif dans v0.1.1+).</span>`;
-}
-function hideErr() {
-  errBanner.style.display = "none";
-}
-
-function importRequest(path) {
-  return {
-    path,
-    kind: document.getElementById("kind").value,
-    engine: document.getElementById("engine").value,
-    sha256: document.getElementById("sha").value || null,
-    license: document.getElementById("license").value || null,
-    copy_into_voxora: document.getElementById("copy").checked,
-  };
-}
-
-document.getElementById("ping").addEventListener("click", (e) =>
-  withBusy(e.target, async () => {
-    const r = await invoke("ping");
-    log(`ping -> ${r}`);
-  })
-);
-
-document.getElementById("importFile").addEventListener("click", (e) =>
-  withBusy(e.target, async () => {
-    const path = await open({
-      multiple: false,
-      filters: [
-        { name: "Poids de modèle", extensions: ["onnx", "bin", "gguf", "pt", "json"] },
-      ],
-    });
-    if (!path) return log("import annulé.");
-    const res = await invoke("import_model", { req: importRequest(path) });
-    log(`modèle importé: ${JSON.stringify(res)}`);
-  })
-);
-
-document.getElementById("importDir").addEventListener("click", (e) =>
-  withBusy(e.target, async () => {
-    const path = await open({ multiple: false, directory: true });
-    if (!path) return log("import annulé.");
-    const res = await invoke("import_model", { req: importRequest(path) });
-    log(`modèle importé: ${JSON.stringify(res)}`);
-  })
-);
-
-document.getElementById("listImported").addEventListener("click", (e) =>
-  withBusy(e.target, async () => {
-    const list = await invoke("list_imported_models");
-    log(
-      list.length
-        ? list.map((m) => `• ${m.engine}/${m.type} → ${m.local_path}`).join("\n")
-        : "aucun modèle importé pour l'instant."
-    );
-  })
-);
-
-// ─── Capture système : statut live + événements VAD ───
-const cap = {
-  device: document.getElementById("capDevice"),
-  rmsBar: document.getElementById("capRmsBar"),
-  rms: document.getElementById("capRms"),
-  speaking: document.getElementById("capSpeaking"),
-  samples: document.getElementById("capSamples"),
-  events: document.getElementById("capEvents"),
-  dropped: document.getElementById("capDropped"),
-  err: document.getElementById("capErr"),
+const routes = {
+  dashboard: { title: "Tableau de bord", mount: mountDashboard },
+  models: { title: "Modèles", mount: mountModels },
+  live: { title: "Live Studio", mount: mountLive },
+  voice: { title: "Voix (TTS)", mount: mountVoice },
+  perf: { title: "Performance", mount: mountPerf },
+  settings: { title: "Réglages", mount: mountSettings },
 };
 
-async function refreshStatus() {
-  try {
-    const s = await invoke("audio_status");
-    cap.device.textContent = s.error
-      ? `erreur capture`
-      : `${s.device} · ${s.rate_in} Hz · ${s.channels} ch`;
-    cap.rms.style.color = "#3ddc84";
-    cap.rmsBar.style.width = `${Math.min(100, s.rms * 400).toFixed(1)}%`;
-    cap.rms.textContent = s.rms.toFixed(3);
-    cap.speaking.textContent = s.speaking ? "▶ PAROLE" : "silence";
-    cap.speaking.style.background = s.speaking ? "#e94560" : "#34344a";
-    cap.samples.textContent = s.samples_16k.toLocaleString("fr-FR");
-    cap.events.textContent = String(s.events);
-    cap.dropped.textContent = String(s.dropped);
-    if (s.error) {
-      cap.err.style.display = "block";
-      cap.err.textContent = `Capture indisponible : ${s.error}`;
-    } else {
-      cap.err.style.display = "none";
-    }
-  } catch (e) {
-    /* statut indisponible transitoire */
-  }
-}
-setInterval(refreshStatus, 500);
-refreshStatus();
+const viewRoot = document.getElementById("view");
+const titleEl = document.getElementById("pageTitle");
+let dispose = null;
 
-listen("vad", (ev) => {
-  const t = (ev.payload.samples_16k / 16).toFixed(0); // ms approx
-  log(`VAD ${ev.payload.event} @${t} ms (rms=${ev.payload.rms.toFixed(3)})`);
+function currentRoute() {
+  const key = (location.hash || "").replace(/^#\/?/, "");
+  return routes[key] ? key : "dashboard";
+}
+
+function render() {
+  const key = currentRoute();
+  if (dispose) { try { dispose(); } catch (e) { console.error(e); } dispose = null; }
+  viewRoot.innerHTML = "";
+  const r = routes[key];
+  titleEl.textContent = r.title;
+  document.title = `${r.title} · VOXORA AI`;
+  document.querySelectorAll(".nav-link").forEach((a) => {
+    const active = a.dataset.route === key;
+    a.classList.toggle("active", active);
+    if (active) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
+  try { localStorage.setItem("voxora.route", key); } catch { /* stockage indisponible */ }
+  dispose = r.mount(viewRoot) || null;
+}
+
+window.addEventListener("hashchange", render);
+
+// ---------------- bannière d'erreur ----------------
+const banner = document.getElementById("errBanner");
+const errText = document.getElementById("errText");
+document.getElementById("errClose").addEventListener("click", hideErr);
+on("error", (msg) => {
+  if (msg == null) banner.hidden = true;
+  else { errText.textContent = String(msg); banner.hidden = false; }
 });
+
+// ---------------- statut ping ----------------
+const pingBadge = document.getElementById("pingBadge");
+on("ping", () => {
+  pingBadge.textContent = state.ping ? "● En ligne" : "● Hors ligne";
+  pingBadge.className = "badge " + (state.ping ? "badge--ok" : "badge--err");
+});
+
+// ---------------- bouton capture global ----------------
+const captureBtn = document.getElementById("captureBtn");
+captureBtn.addEventListener("click", () => toggleCapture());
+on("capture", () => {
+  captureBtn.textContent = state.capture.active ? "■ Arrêter la capture" : "● Démarrer la capture";
+  captureBtn.className = state.capture.active ? "btn btn--danger" : "btn btn--primary";
+  const d = document.querySelector('[data-dot="dashboard"]');
+  if (d) d.className = "nav-dot " + (state.capture.active ? "nav-dot--live" : "nav-dot--off");
+});
+
+// ---------------- points d'état de la sidebar ----------------
+on("models", () => {
+  const n = typesPresent().length;
+  const d = document.querySelector('[data-dot="models"]');
+  if (d) {
+    d.className = "nav-dot " + (n === 3 ? "nav-dot--ok" : n > 0 ? "nav-dot--warn" : "nav-dot--off");
+    d.title = `${n}/3 emplacements renseignés`;
+  }
+});
+
+// ---------------- démarrage ----------------
+(function boot() {
+  if (!location.hash) {
+    let stored = null;
+    try { stored = localStorage.getItem("voxora.route"); } catch { /* ignore */ }
+    const target = stored && routes[stored] ? stored : "dashboard";
+    history.replaceState(null, "", `#/${target}`);
+  }
+  render();
+  initCore().catch((e) => console.error("initCore:", e));
+})();
