@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use cpal::traits::DeviceTrait;
 use tauri::{Emitter, Manager};
 
 #[tauri::command]
@@ -89,7 +90,7 @@ fn run_capture(stats: Arc<AudioStats>, app: tauri::AppHandle) -> anyhow::Result<
     // Seul le thread audio (callback) pousse : Mutex non contended côté RT.
     // (Si le benchmark l'exige, remplacer par une structure lock-free — risque R.)
     let producer = Mutex::new(producer);
-    let dropped = Arc::clone(&stats.dropped);
+    let stats_cb = Arc::clone(&stats);
 
     // IMPORTANT : le Stream doit rester propriétaire de CE thread — si on le
     // drop, la capture s'arrête. Il vit dans la boucle ci-dessous (via _stream).
@@ -97,7 +98,7 @@ fn run_capture(stats: Arc<AudioStats>, app: tauri::AppHandle) -> anyhow::Result<
         let mut p = producer.lock().unwrap_or_else(|e| e.into_inner());
         for &s in data {
             if p.push(s).is_err() {
-                dropped.fetch_add(1, Ordering::Relaxed);
+                stats_cb.dropped.fetch_add(1, Ordering::Relaxed);
             }
         }
     })?;
