@@ -13,7 +13,7 @@ export function ModelsPage({ models, onImport, onRemove }: { models: StoredModel
   const handleImport = async (file?: File) => {
     if (!file) return;
     try {
-      const manifest = parseModelManifest(await file.json());
+      const manifest = parseModelManifest(JSON.parse(await file.text()));
       onImport(manifest, file.name);
       setMessage({ kind: 'success', text: `Manifeste ${file.name} importé. Les poids du modèle ne sont pas chargés.` });
     } catch (error) {
