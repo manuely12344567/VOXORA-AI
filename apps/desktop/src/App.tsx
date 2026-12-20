@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity, AudioLines, Boxes, Clock3, LayoutDashboard, Radio, Settings2, SlidersHorizontal,
   Sparkles, Waves,
@@ -13,6 +13,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { StatusPill } from './components/Primitives';
 import { readSettings, saveSettings } from './lib/settings';
 import { readStoredModels } from './lib/models';
+import { setOriginalMix } from './lib/receiver';
 import { useReceiverHealth } from './lib/useReceiverHealth';
 import type { ModelManifest, PageId, StoredModel, UserSettings } from './lib/types';
 import './styles.css';
@@ -41,12 +42,27 @@ export function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const { health, error, checking } = useReceiverHealth();
   const connected = health?.connected ?? false;
+  const mixTimer = useRef<number | undefined>(undefined);
+  const wasConnected = useRef(false);
 
   useEffect(() => {
     if (!notice) return;
     const timeout = window.setTimeout(() => setNotice(null), 3200);
     return () => window.clearTimeout(timeout);
   }, [notice]);
+
+  useEffect(() => {
+    if (connected && !wasConnected.current) {
+      void setOriginalMix(settings.originalVolume, settings.originalMuted).then((result) => {
+        if (!result.applied) setNotice('Niveau source synchronisé; il sera actif dès la prochaine capture.');
+      }).catch(() => setNotice('Préférence source conservée localement; le pont audio est indisponible.'));
+    }
+    wasConnected.current = connected;
+  }, [connected]);
+
+  useEffect(() => () => {
+    if (mixTimer.current !== undefined) window.clearTimeout(mixTimer.current);
+  }, []);
 
   const updateSettings = (next: UserSettings) => {
     setSettings(next);
@@ -56,6 +72,18 @@ export function App() {
     } catch {
       setNotice('Impossible d’enregistrer les préférences dans le stockage local.');
     }
+  };
+
+  const updateOriginalMix = (originalVolume: number, originalMuted: boolean) => {
+    const next = { ...settings, originalVolume, originalMuted };
+    setSettings(next);
+    try { saveSettings(next); } catch { setNotice('Le niveau audio ne peut pas être mémorisé localement.'); }
+    if (mixTimer.current !== undefined) window.clearTimeout(mixTimer.current);
+    mixTimer.current = window.setTimeout(() => {
+      void setOriginalMix(originalVolume, originalMuted).then((result) => {
+        setNotice(result.applied ? 'Volume de l’audio original appliqué à l’onglet capturé.' : 'Niveau mémorisé; il sera appliqué à la prochaine capture.');
+      }).catch(() => setNotice('Niveau mémorisé localement; le récepteur ne répond pas encore.'));
+    }, 110);
   };
 
   const addModel = (manifest: ModelManifest, manifestFile: string) => {
@@ -88,10 +116,10 @@ export function App() {
     switch (page) {
       case 'overview': return <DashboardPage {...shared} modelCount={models.length} onNavigate={setPage} />;
       case 'studio': return <StudioPage {...shared} />;
-      case 'mixer': return <MixerPage {...shared} />;
+      case 'mixer': return <MixerPage {...shared} volume={settings.originalVolume} muted={settings.originalMuted} onMixChange={updateOriginalMix} />;
       case 'models': return <ModelsPage models={models} onImport={addModel} onRemove={removeModel} />;
       case 'history': return <HistoryPage />;
-      case 'settings': return <SettingsPage settings={settings} onChange={updateSettings} />;
+      case 'settings': return <SettingsPage settings={settings} connected={connected} onChange={updateSettings} onMixChange={updateOriginalMix} />;
       default: return null;
     }
   };

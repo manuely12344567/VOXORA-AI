@@ -9,6 +9,7 @@ export interface ReceiverHealth {
   sampleRate: number | null;
   startedAt: string | null;
   lastPacketAt: string | null;
+  mixer?: { originalVolume: number; originalMuted: boolean };
 }
 
 export type ModelTask = 'transcription' | 'translation' | 'speech';
@@ -33,5 +34,7 @@ export interface UserSettings {
   sourceLanguage: string;
   targetLanguage: string;
   audioDelayMs: number;
+  originalVolume: number;
+  originalMuted: boolean;
   compactMeters: boolean;
 }

@@ -20,11 +20,12 @@ describe('préférences locales', () => {
     expect(readSettings(memory('{invalid')).targetLanguage).toBe('fr');
   });
 
-  it('borne le délai audio et ignore les valeurs de type incorrect', () => {
-    const settings = readSettings(memory(JSON.stringify({ audioDelayMs: 5000, compactMeters: true })));
+  it('borne le délai et le volume original, et restaure le mute', () => {
+    const settings = readSettings(memory(JSON.stringify({ audioDelayMs: 5000, originalVolume: -2, originalMuted: true })));
     expect(settings.audioDelayMs).toBe(2000);
-    expect(settings.compactMeters).toBe(true);
-    expect(settings.sourceLanguage).toBe('auto');
+    expect(settings.originalVolume).toBe(0);
+    expect(settings.originalMuted).toBe(true);
+    expect(settings.targetLanguage).toBe('fr');
   });
 });
 

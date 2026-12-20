@@ -7,34 +7,59 @@ import { StreamingPcmResampler } from '../../../audio/processing/pcm-resampler.j
 const HOST = '127.0.0.1';
 const PORT = 8765;
 const token = process.env.VOXORA_PAIRING_TOKEN || randomBytes(24).toString('base64url');
+const allowedControlOrigins = new Set(['http://localhost:1420', 'tauri://localhost', 'http://tauri.localhost']);
 let acceptedSocket;
+let activeExtensionAuthenticated = false;
 let latestSession = emptySession();
+let mixerState = { originalVolume: 1, originalMuted: false };
 
 function emptySession() {
   return { connected: false, frames: 0, missing: 0, resampledSamples: 0, sampleRate: null, startedAt: null, lastPacketAt: null };
 }
 
+function jsonResponse(response, status, value) {
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  response.end(JSON.stringify(value));
+}
+
 const httpServer = createServer((request, response) => {
-  if (request.method === 'OPTIONS') {
-    response.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      'Access-Control-Allow-Headers': 'content-type',
+  if (request.method === 'GET' && request.url === '/api/health') {
+    jsonResponse(response, 200, { ok: true, ...latestSession, mixer: mixerState });
+    return;
+  }
+  if (request.method === 'POST' && request.url === '/api/mixer') {
+    const origin = request.headers.origin;
+    if (origin && !allowedControlOrigins.has(origin)) {
+      jsonResponse(response, 403, { ok: false, error: 'Origin not allowed.' });
+      return;
+    }
+    let body = '';
+    let tooLarge = false;
+    request.on('data', (chunk) => {
+      if (tooLarge) return;
+      if (body.length + chunk.length > 4096) { tooLarge = true; return; }
+      body += chunk;
     });
-    response.end();
+    request.on('end', () => {
+      if (tooLarge) { jsonResponse(response, 413, { ok: false, error: 'Mixer request too large.' }); return; }
+      if (response.writableEnded) return;
+      try {
+        const value = JSON.parse(body);
+        if (typeof value.originalVolume !== 'number' || !Number.isFinite(value.originalVolume) || value.originalVolume < 0 || value.originalVolume > 1 || typeof value.originalMuted !== 'boolean') {
+          jsonResponse(response, 400, { ok: false, error: 'originalVolume must be 0..1 and originalMuted must be boolean.' });
+          return;
+        }
+        mixerState = { originalVolume: value.originalVolume, originalMuted: value.originalMuted };
+        const applied = Boolean(activeExtensionAuthenticated && acceptedSocket?.readyState === WebSocket.OPEN);
+        if (applied) acceptedSocket.send(JSON.stringify({ type: 'MIXER_UPDATE', mixer: mixerState }));
+        jsonResponse(response, 200, { ok: true, applied, mixer: mixerState });
+      } catch {
+        jsonResponse(response, 400, { ok: false, error: 'Invalid mixer JSON.' });
+      }
+    });
     return;
   }
-  if (request.method !== 'GET' || request.url !== '/api/health') {
-    response.writeHead(404, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify({ error: 'Not found' }));
-    return;
-  }
-  response.writeHead(200, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*',
-  });
-  response.end(JSON.stringify({ ok: true, ...latestSession }));
+  jsonResponse(response, 404, { error: 'Not found' });
 });
 
 const server = new WebSocketServer({
@@ -84,11 +109,12 @@ server.on('connection', (socket) => {
         return;
       }
       authenticated = true;
+      activeExtensionAuthenticated = true;
       clearTimeout(authTimer);
       session.connected = true;
       session.startedAt = new Date().toISOString();
       latestSession = session;
-      socket.send(JSON.stringify({ type: 'READY', protocol: 1 }));
+      socket.send(JSON.stringify({ type: 'READY', protocol: 1, mixer: mixerState }));
       console.log('Extension jumelée; réception audio active.');
       reportTimer = setInterval(() => {
         const seconds = firstFrame === undefined ? 0 : Number(lastFrame - firstFrame) / session.sampleRate;
@@ -127,7 +153,10 @@ server.on('connection', (socket) => {
   socket.on('close', () => {
     clearTimeout(authTimer);
     clearInterval(reportTimer);
-    if (acceptedSocket === socket) acceptedSocket = undefined;
+    if (acceptedSocket === socket) {
+      acceptedSocket = undefined;
+      activeExtensionAuthenticated = false;
+    }
     if (authenticated) {
       session.connected = false;
       latestSession = { ...session };

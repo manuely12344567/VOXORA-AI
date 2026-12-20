@@ -36,6 +36,11 @@ jobs:
       - name: Test receiver, protocol and streaming resampler
         working-directory: apps/audio-receiver-prototype
         run: npm test
+      - name: Check browser extension scripts and manifest
+        shell: bash
+        run: |
+          for file in apps/browser-extension/prototype/*.js; do node --check "$file"; done
+          node -e "JSON.parse(require('node:fs').readFileSync('apps/browser-extension/prototype/manifest.json'))"
 
   windows-desktop-bundle:
     name: Compile Windows desktop installers

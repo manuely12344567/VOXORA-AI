@@ -1,12 +1,17 @@
 import type { ReactNode } from 'react';
 import { AudioLines, CircleAlert, Headphones, LockKeyhole, SlidersHorizontal, Volume2, Waves } from 'lucide-react';
 import { PageHeading, SectionCard } from '../components/Primitives';
+import { OriginalLevelControl } from '../components/OriginalLevelControl';
 import type { ReceiverHealth } from '../lib/types';
 
-export function MixerPage({ health }: { health: ReceiverHealth | null; error: string | null; checking: boolean }) {
+export function MixerPage({ health, volume, muted, onMixChange }: { health: ReceiverHealth | null; error: string | null; checking: boolean; volume: number; muted: boolean; onMixChange: (volume: number, muted: boolean) => void }) {
   return <>
-    <PageHeading eyebrow="ROUTAGE AUDIO" title="Mixage audio" description="La séparation entre l’audio source et la piste doublée est une exigence du moteur, pas un simple réglage d’interface." />
-    <div className="page-alert alert-amber"><CircleAlert size={18} /><div><strong>Le mixeur n’est pas encore actif</strong><span>Le prototype reçoit une seule source navigateur. Aucun flux vocal traduit n’est généré ou lu; les niveaux et le ducking ne peuvent donc pas encore agir sur un signal réel.</span></div></div>
+    <PageHeading eyebrow="ROUTAGE AUDIO" title="Mixage audio" description="Le niveau de l’audio original de l’onglet est réglable en direct. Le volume indépendant du doublage attend encore une vraie sortie TTS." />
+    <div className="page-alert alert-amber"><CircleAlert size={18} /><div><strong>Le doublage vocal n’est pas encore connecté</strong><span>Le volume de l’onglet capturé est déjà réglable. La voix traduite, son volume indépendant et le ducking ne seront actifs qu’après l’intégration TTS et de la lecture audio.</span></div></div>
+
+    <SectionCard title="Volume de la source — actif" subtitle="Contrôle appliqué au retour audible de l’onglet capturé; le PCM envoyé à la transcription reste inchangé.">
+      <OriginalLevelControl volume={volume} muted={muted} connected={health?.connected ?? false} onChange={onMixChange} />
+    </SectionCard>
 
     <SectionCard title="Chemin audio actuellement implémenté" subtitle="Le son d’origine est routé vers la sortie du navigateur; une copie séparée part au récepteur local.">
       <div className="mixer-flow">

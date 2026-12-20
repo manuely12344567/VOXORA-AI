@@ -39,9 +39,30 @@ test('accepts an authenticated local WebSocket and one valid PCM frame', async (
   await once(client, 'open');
   client.send(JSON.stringify({ type: 'HELLO', protocol: 1, token: pairingToken }));
   const [readyPayload] = await once(client, 'message');
-  assert.deepEqual(JSON.parse(readyPayload.toString()), { type: 'READY', protocol: 1 });
+  assert.deepEqual(JSON.parse(readyPayload.toString()), { type: 'READY', protocol: 1, mixer: { originalVolume: 1, originalMuted: false } });
   const liveStatus = await fetch('http://127.0.0.1:8765/api/health').then((response) => response.json());
   assert.equal(liveStatus.connected, true);
+  const pendingMixerUpdate = once(client, 'message');
+  const blockedMix = await fetch('http://127.0.0.1:8765/api/mixer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://untrusted.example' },
+    body: JSON.stringify({ originalVolume: 0.1, originalMuted: false }),
+  });
+  assert.equal(blockedMix.status, 403);
+  const mixResponse = await fetch('http://127.0.0.1:8765/api/mixer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ originalVolume: 0.28, originalMuted: false }),
+  }).then((response) => response.json());
+  assert.equal(mixResponse.applied, true);
+  const [mixerPayload] = await pendingMixerUpdate;
+  assert.deepEqual(JSON.parse(mixerPayload.toString()), { type: 'MIXER_UPDATE', mixer: { originalVolume: 0.28, originalMuted: false } });
+  const invalidMix = await fetch('http://127.0.0.1:8765/api/mixer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ originalVolume: 2, originalMuted: false }),
+  });
+  assert.equal(invalidMix.status, 400);
   client.send(makeAudioPacket());
   await new Promise((resolve) => setTimeout(resolve, 80));
   client.close(1000, 'test complete');
@@ -58,4 +79,5 @@ test('accepts an authenticated local WebSocket and one valid PCM frame', async (
   assert.equal(finalStatus.connected, false);
   assert.equal(finalStatus.frames, 1);
   assert.equal(finalStatus.resampledSamples, 320);
+  assert.deepEqual(finalStatus.mixer, { originalVolume: 0.28, originalMuted: false });
 });

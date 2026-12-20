@@ -7,7 +7,7 @@ VOXORA AI vise le doublage vocal local et en direct de contenus web. Le dépôt 
 - Architecture initiale et risques : [`docs/TECHNICAL_DESIGN.md`](docs/TECHNICAL_DESIGN.md).
 - Application React/TypeScript et shell Tauri 2 en cours : [`apps/desktop`](apps/desktop). La compilation Windows et les bundles MSI/NSIS sont configurés dans [`.github/workflows/build-and-test.yml`](.github/workflows/build-and-test.yml).
 - Prototype Chrome/Edge MV3 de capture explicite avec AudioWorklet : [`apps/browser-extension/prototype`](apps/browser-extension/prototype).
-- Récepteur WebSocket de diagnostic, strictement local, avec validation du protocole, resampling streaming PCM vers 16 kHz et tests : [`apps/audio-receiver-prototype`](apps/audio-receiver-prototype) et [`audio/processing/pcm-resampler.js`](audio/processing/pcm-resampler.js).
+- Récepteur WebSocket de diagnostic, strictement local, avec validation du protocole, resampling PCM vers 16 kHz et commande live du volume source d’onglet : [`apps/audio-receiver-prototype`](apps/audio-receiver-prototype) et [`audio/processing/pcm-resampler.js`](audio/processing/pcm-resampler.js).
 
 Le prototype vérifie le protocole et la logique de réception; l'essai réel de capture et de préservation du son doit se faire dans Chrome/Edge sous Windows avec une source vidéo non DRM. Il ne s'agit pas encore d'une application Tauri ni d'un moteur de doublage.
 
