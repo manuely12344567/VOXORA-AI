@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>VOXORA AI</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main>
+    <header><span class="mark">V</span><div><strong>VOXORA AI</strong><small>Capture locale · prototype</small></div></header>
+    <label for="token">Secret de jumelage du récepteur</label>
+    <input id="token" type="password" autocomplete="off" placeholder="Coller le secret affiché dans le terminal">
+    <p class="hint">Le secret reste dans le stockage local de cette extension.</p>
+    <button id="toggle" type="button">Capturer l’onglet actif</button>
+    <p id="status" role="status">Arrêté · audio original préservé</p>
+    <small class="warning">L’action ne capture que l’onglet sélectionné et nécessite un clic explicite.</small>
+  </main>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,71 @@
+name: Build and test VOXORA AI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend-and-audio-tests:
+    name: Frontend, transport and DSP checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Test desktop logic
+        working-directory: apps/desktop
+        run: npm test
+      - name: Build desktop frontend
+        working-directory: apps/desktop
+        run: npm run build
+      - name: Install receiver dependencies
+        working-directory: apps/audio-receiver-prototype
+        run: npm ci
+      - name: Test receiver, protocol and streaming resampler
+        working-directory: apps/audio-receiver-prototype
+        run: npm test
+
+  windows-desktop-bundle:
+    name: Compile Windows desktop installers
+    runs-on: windows-latest
+    needs: frontend-and-audio-tests
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+      - name: Install frontend dependencies
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Build Windows installers with Tauri
+        working-directory: apps/desktop
+        run: npm run tauri:build
+      - name: Upload Windows bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: voxora-windows-installers
+          path: apps/desktop/src-tauri/target/release/bundle/**
+          if-no-files-found: error
+          retention-days: 14

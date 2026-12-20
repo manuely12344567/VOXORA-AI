@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { WebSocket } from 'ws';
+
+function makeAudioPacket() {
+  const samples = 960;
+  const packet = Buffer.alloc(28 + samples * 2);
+  packet.write('VXAU', 0, 'ascii');
+  packet[4] = 1; packet[5] = 1; packet[6] = 1; packet[7] = 0;
+  packet.writeUInt32LE(0, 8);
+  packet.writeBigUInt64LE(0n, 12);
+  packet.writeUInt32LE(48000, 20);
+  packet.writeUInt32LE(samples, 24);
+  return packet;
+}
+
+test('accepts an authenticated local WebSocket and one valid PCM frame', async (t) => {
+  const pairingToken = 'integration-test-pairing-secret';
+  const child = spawn(process.execPath, ['src/server.js'], {
+    cwd: new URL('..', import.meta.url),
+    env: { ...process.env, VOXORA_PAIRING_TOKEN: pairingToken },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(() => { if (!child.killed) child.kill('SIGINT'); });
+
+  let output = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => { output += chunk; });
+  const deadline = Date.now() + 5000;
+  while (!output.includes('receiver prêt')) {
+    if (Date.now() > deadline) throw new Error(`Récepteur non démarré: ${output}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+
+  const client = new WebSocket('ws://127.0.0.1:8765/audio');
+  t.after(() => { if (client.readyState < WebSocket.CLOSING) client.terminate(); });
+  await once(client, 'open');
+  client.send(JSON.stringify({ type: 'HELLO', protocol: 1, token: pairingToken }));
+  const [readyPayload] = await once(client, 'message');
+  assert.deepEqual(JSON.parse(readyPayload.toString()), { type: 'READY', protocol: 1 });
+  const liveStatus = await fetch('http://127.0.0.1:8765/api/health').then((response) => response.json());
+  assert.equal(liveStatus.connected, true);
+  client.send(makeAudioPacket());
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  client.close(1000, 'test complete');
+  await once(client, 'close');
+
+  const closeDeadline = Date.now() + 2000;
+  while (!output.includes('Session terminée : 1 paquets')) {
+    if (Date.now() > closeDeadline) throw new Error(`Trame non comptabilisée: ${output}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.match(output, /0 séquences manquantes/);
+  assert.match(output, /320 échantillons préparés à 16 kHz/);
+  const finalStatus = await fetch('http://127.0.0.1:8765/api/health').then((response) => response.json());
+  assert.equal(finalStatus.connected, false);
+  assert.equal(finalStatus.frames, 1);
+  assert.equal(finalStatus.resampledSamples, 320);
+});

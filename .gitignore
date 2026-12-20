@@ -1,0 +1,14 @@
+# JavaScript dependencies and build output
+node_modules/
+**/node_modules/
+**/dist/
+**/build/
+*.log
+
+# Windows packaging and local models/audio fixtures
+*.msi
+*.exe
+*.wav
+*.onnx
+*.gguf
+models/
