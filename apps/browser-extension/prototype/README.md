@@ -1,4 +1,4 @@
-# Extension Chrome / Edge — prototype de capture
+# Extension Microsoft Edge / Chrome — prototype de capture
 
 Cette extension MV3 (Chrome/Edge 116+) capte **uniquement l'onglet actif après action explicite**. Elle met en place un document offscreen, récupère le flux avec `tabCapture`, recopie le son vers `AudioContext.destination` et transmet une copie PCM mono au récepteur de diagnostic sur `127.0.0.1:8765`.
 

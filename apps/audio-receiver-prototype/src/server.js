@@ -5,7 +5,7 @@ import { parseAudioPacket } from './protocol.js';
 import { StreamingPcmResampler } from '../../../audio/processing/pcm-resampler.js';
 
 const HOST = '127.0.0.1';
-const PORT = 8765;
+const PORT = Number(process.env.VOXORA_PORT || 8765);
 const token = process.env.VOXORA_PAIRING_TOKEN || randomBytes(24).toString('base64url');
 const allowedControlOrigins = new Set(['http://localhost:1420', 'tauri://localhost', 'http://tauri.localhost']);
 let acceptedSocket;

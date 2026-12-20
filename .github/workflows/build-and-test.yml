@@ -41,6 +41,15 @@ jobs:
         run: |
           for file in apps/browser-extension/prototype/*.js; do node --check "$file"; done
           node -e "JSON.parse(require('node:fs').readFileSync('apps/browser-extension/prototype/manifest.json'))"
+      - name: Package Microsoft Edge extension
+        run: python3 apps/browser-extension/package_extension.py
+      - name: Upload Edge extension package
+        uses: actions/upload-artifact@v7
+        with:
+          name: voxora-edge-extension
+          path: apps/browser-extension/dist/voxora-edge-extension.zip
+          if-no-files-found: error
+          retention-days: 14
 
   windows-desktop-bundle:
     name: Compile Windows desktop installers
