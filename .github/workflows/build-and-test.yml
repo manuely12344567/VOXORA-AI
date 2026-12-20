@@ -61,7 +61,18 @@ jobs:
         run: npm ci
       - name: Build Windows installers with Tauri
         working-directory: apps/desktop
-        run: npm run tauri:build
+        shell: pwsh
+        run: |
+          $lines = npm run tauri:build -- --verbose 2>&1
+          $exitCode = $LASTEXITCODE
+          $lines | ForEach-Object { Write-Output "$_" }
+          if ($exitCode -ne 0) {
+            $lines | Select-String -Pattern 'error|failed|Error|FAILED' | Select-Object -Last 10 | ForEach-Object {
+              $message = $_.Line -replace '%', '%25' -replace '\r', '%0D' -replace '\n', '%0A'
+              Write-Output "::error title=Windows bundle build::$message"
+            }
+            exit $exitCode
+          }
       - name: Upload Windows bundles
         uses: actions/upload-artifact@v5
         with:
