@@ -1,4 +1,4 @@
-import { Globe2, Headphones, Info, Languages, SlidersHorizontal } from 'lucide-react';
+import { Globe2, Headphones, Info, Languages, SlidersHorizontal, Volume2 } from 'lucide-react';
 import { PageHeading, SectionCard } from '../components/Primitives';
 import { OriginalLevelControl } from '../components/OriginalLevelControl';
 import type { UserSettings } from '../lib/types';
