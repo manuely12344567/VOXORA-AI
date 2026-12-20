@@ -67,9 +67,11 @@ jobs:
           $exitCode = $LASTEXITCODE
           $lines | ForEach-Object { Write-Output "$_" }
           if ($exitCode -ne 0) {
-            $lines | Select-String -Pattern 'error|failed|Error|FAILED' | Select-Object -Last 10 | ForEach-Object {
-              $message = $_.Line -replace '%', '%25' -replace '\r', '%0D' -replace '\n', '%0A'
-              Write-Output "::error title=Windows bundle build::$message"
+            $diagnostics = @($lines | Select-String -Pattern 'panicked at|Caused by:|error:|invalid|not found|No such|could not|failed to run custom' | Select-Object -First 9)
+            if ($diagnostics.Count -eq 0) { $diagnostics = @($lines | Select-Object -Last 9) }
+            $diagnostics | ForEach-Object {
+              $message = "$_" -replace '%', '%25' -replace '\r', '%0D' -replace '\n', '%0A'
+              Write-Output "::error title=Windows build diagnostic::$message"
             }
             exit $exitCode
           }
