@@ -7,7 +7,7 @@ function Invoke-CheckedProcess {
   $output | ForEach-Object { Write-Host $_ }
   if ($exitCode -ne 0) {
     $detail = (($output | Select-Object -Last 12) -join ' ') -replace '%', '%25' -replace '\r', ' ' -replace '\n', ' '
-    Write-Output "::error title=$Context::exit $exitCode — $detail"
+    Write-Output "::error title=${Context}::exit $exitCode — $detail"
     throw "$Context (exit $exitCode)."
   }
 }
