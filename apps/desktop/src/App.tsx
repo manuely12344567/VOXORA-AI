@@ -13,10 +13,10 @@ import { SettingsPage } from './pages/SettingsPage';
 import { StatusPill } from './components/Primitives';
 import { readSettings, saveSettings } from './lib/settings';
 import { managedModelFromInspection, readManagedModels, saveManagedModels } from './lib/models';
-import { inspectModelDirectory, loadModel, synthesizeModelSpeech, transcribeModelAudio, unloadModel } from './lib/modelRuntime';
+import { copyModelToLibrary, inspectModelDirectory, loadModel, synthesizeModelSpeech, transcribeModelAudio, translateModelText, unloadModel } from './lib/modelRuntime';
 import { setOriginalMix } from './lib/receiver';
 import { useReceiverHealth } from './lib/useReceiverHealth';
-import type { ManagedModel, ModelInspection, ModelSpeechSynthesis, ModelTranscription, PageId, UserSettings } from './lib/types';
+import type { ManagedModel, ModelInspection, ModelSpeechSynthesis, ModelTranscription, ModelTranslation, PageId, UserSettings } from './lib/types';
 import './styles.css';
 
 const NAV_ITEMS: { id: PageId; label: string; icon: LucideIcon }[] = [
@@ -93,24 +93,48 @@ export function App() {
     catch { setNotice('Impossible d’enregistrer le chemin du modèle dans le stockage local.'); }
   };
 
-  const importModel = async (path: string) => {
+  const importModel = async (path: string, adapterHint?: string, mode: 'reference' | 'copy' = 'reference', categoryHint?: string) => {
     const existing = models.find((model) => model.path.toLocaleLowerCase() === path.toLocaleLowerCase());
-    if (existing) throw new Error('Ce dossier de modèle est déjà référencé dans la bibliothèque.');
-    const inspection = await inspectModelDirectory(path);
-    const name = path.split(/[\\\\/]/).filter(Boolean).at(-1) || 'Modèle local';
-    const model = managedModelFromInspection(crypto.randomUUID(), name, inspection);
-    persistManagedModels([...models, model]);
-    setNotice(`Dossier « ${name} » ajouté; son état reflète l’inspection réelle du moteur.`);
+    if (existing && existing.engine !== 'unknown') throw new Error(`« ${existing.name} » est déjà référencé. Utilisez Vérifier pour actualiser son manifeste.`);
+    let managedPath = path;
+    let inspection = await inspectModelDirectory(path, adapterHint, categoryHint);
+    if (mode === 'copy') {
+      managedPath = await copyModelToLibrary(path, inspection.category, inspection.name || 'local-model');
+      inspection = await inspectModelDirectory(managedPath, adapterHint, categoryHint);
+    }
+    const modelId = existing?.id || inspection.id || crypto.randomUUID();
+    const model = managedModelFromInspection(modelId, inspection.name || 'Modèle local', inspection);
+    const knownHashes = new Map<string, string>();
+    for (const entry of models) {
+      if (entry.id === existing?.id) continue;
+      for (const file of entry.files) if (file.sha256) knownHashes.set(file.sha256, entry.name);
+    }
+    const crossModelDuplicates = inspection.files.filter((file) => file.sha256 && knownHashes.has(file.sha256));
+    if (crossModelDuplicates.length) {
+      model.warnings = [...model.warnings, ...crossModelDuplicates.map((file) => `Contenu identique détecté pour ${file.path} dans un autre modèle référencé (${knownHashes.get(file.sha256!)}) .`)];
+    }
+    persistManagedModels(existing
+      ? models.map((entry) => entry.id === existing.id ? model : entry)
+      : [...models, model]);
+    setNotice(inspection.status === 'ready_to_load'
+      ? `« ${model.name} » a été inspecté et référencé. Le chargement reste une étape distincte.`
+      : `« ${model.name} » a été référencé, mais la validation indique ${inspection.status}; consulte le rapport avant tout chargement.`);
   };
 
-  const verifyModel = async (model: ManagedModel) => {
+  const verifyModel = async (model: ManagedModel, adapterHint?: string) => {
     persistManagedModels(models.map((entry) => entry.id === model.id ? { ...entry, status: entry.loaded ? 'loaded' : 'verifying' } : entry));
     try {
-      const inspection: ModelInspection = await inspectModelDirectory(model.path);
+      const inspection: ModelInspection = await inspectModelDirectory(model.path, adapterHint);
       const next = models.map((entry) => entry.id === model.id ? {
         ...entry,
         engine: inspection.engine,
+        architecture: inspection.architecture,
         category: inspection.category,
+        modelVersion: inspection.modelVersion,
+        minimumEngineVersion: inspection.minimumEngineVersion,
+        maximumEngineVersion: inspection.maximumEngineVersion,
+        license: inspection.license,
+        manifest: inspection.manifest,
         totalBytes: inspection.totalBytes,
         files: inspection.files,
         missingFiles: inspection.missingFiles,
@@ -129,20 +153,20 @@ export function App() {
   const loadManagedModel = async (model: ManagedModel) => {
     persistManagedModels(models.map((entry) => entry.id === model.id ? { ...entry, status: 'loading' } : entry));
     try {
-      await loadModel(model.path);
-      persistManagedModels(models.map((entry) => entry.id === model.id ? { ...entry, status: 'loaded', loaded: true } : { ...entry, loaded: false, status: entry.status === 'loaded' ? 'ready_to_load' : entry.status }));
-      setNotice(model.engine === 'piper'
-        ? `« ${model.name} » chargé par Piper / ONNX Runtime sur CPU.`
-        : `« ${model.name} » chargé par Faster-Whisper sur CPU (int8).`);
+      await loadModel(model.path, model.engine === 'unknown' ? undefined : model.engine);
+      persistManagedModels(models.map((entry) => entry.id === model.id
+        ? { ...entry, status: 'loaded', loaded: true, manifest: entry.manifest ? { ...entry.manifest, loadStatus: 'loaded' } : entry.manifest }
+        : { ...entry, loaded: false, status: entry.status === 'loaded' ? 'ready_to_load' : entry.status, manifest: entry.manifest ? { ...entry.manifest, loadStatus: 'not_loaded' } : entry.manifest }));
+      setNotice(`« ${model.name} » chargé par ${model.engine} sur CPU.`);
     } catch (error) {
-      persistManagedModels(models.map((entry) => entry.id === model.id ? { ...entry, status: 'error_loading', loaded: false, errors: [error instanceof Error ? error.message : 'Erreur de chargement inconnue.'] } : entry));
+      persistManagedModels(models.map((entry) => entry.id === model.id ? { ...entry, status: 'error_loading', loaded: false, manifest: entry.manifest ? { ...entry.manifest, loadStatus: 'error' } : entry.manifest, errors: [error instanceof Error ? error.message : 'Erreur de chargement inconnue.'] } : entry));
       throw error;
     }
   };
 
   const unloadManagedModel = async () => {
     await unloadModel();
-    persistManagedModels(models.map((entry) => entry.loaded ? { ...entry, loaded: false, status: 'ready_to_load' } : entry));
+    persistManagedModels(models.map((entry) => entry.loaded ? { ...entry, loaded: false, status: 'ready_to_load', manifest: entry.manifest ? { ...entry.manifest, loadStatus: 'not_loaded' } : entry.manifest } : entry));
     setNotice('Modèle déchargé; le processus d’inférence a libéré sa référence au modèle.');
   };
 
@@ -154,6 +178,18 @@ export function App() {
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Erreur pendant la transcription.';
       persistManagedModels(models.map((entry) => entry.loaded ? { ...entry, loaded: false, status: 'error_loading', errors: [detail] } : entry));
+      throw error;
+    }
+  };
+
+  const runModelTranslation = async (text: string): Promise<ModelTranslation> => {
+    try {
+      const result = await translateModelText(text);
+      setNotice('Traduction locale terminée.');
+      return result;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Erreur pendant la traduction.';
+      persistManagedModels(models.map((entry) => entry.loaded ? { ...entry, loaded: false, status: 'error_loading', manifest: entry.manifest ? { ...entry.manifest, loadStatus: 'not_loaded' } : entry.manifest, errors: [detail] } : entry));
       throw error;
     }
   };
@@ -182,7 +218,7 @@ export function App() {
       case 'overview': return <DashboardPage {...shared} modelCount={models.length} onNavigate={setPage} />;
       case 'studio': return <StudioPage {...shared} />;
       case 'mixer': return <MixerPage {...shared} volume={settings.originalVolume} muted={settings.originalMuted} onMixChange={updateOriginalMix} />;
-      case 'models': return <ModelsPage models={models} onImport={importModel} onVerify={verifyModel} onLoad={loadManagedModel} onUnload={unloadManagedModel} onTranscribe={runModelTranscription} onSynthesize={runModelSynthesis} onRemove={removeManagedModel} />;
+      case 'models': return <ModelsPage models={models} onImport={importModel} onVerify={verifyModel} onLoad={loadManagedModel} onUnload={unloadManagedModel} onTranscribe={runModelTranscription} onTranslate={runModelTranslation} onSynthesize={runModelSynthesis} onRemove={removeManagedModel} />;
       case 'history': return <HistoryPage />;
       case 'settings': return <SettingsPage settings={settings} connected={connected} onChange={updateSettings} onMixChange={updateOriginalMix} />;
       default: return null;

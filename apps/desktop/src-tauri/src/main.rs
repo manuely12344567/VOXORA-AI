@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -110,16 +111,82 @@ fn validate_path(path: &str) -> Result<&Path, String> {
     Ok(value)
 }
 
-#[tauri::command]
-async fn inspect_model_directory(app: AppHandle, service: State<'_, ModelService>, path: String) -> Result<Value, String> {
-    validate_path(&path)?;
-    service.with_worker(&app, |worker| worker.request(json!({ "command": "inspect", "path": path })))
+fn safe_path_component(value: &str, fallback: &str) -> String {
+    let cleaned: String = value.chars().filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.')).take(100).collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." { fallback.to_string() } else { cleaned }
+}
+
+fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
+    fs::create_dir_all(target).map_err(|error| format!("Impossible de créer {} : {error}", target.display()))?;
+    let entries = fs::read_dir(source).map_err(|error| format!("Impossible de lire {} : {error}", source.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let path = entry.path();
+        let destination = target.join(entry.file_name());
+        let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+        if metadata.file_type().is_symlink() {
+            return Err(format!("Copie refusée : le dossier contient un lien symbolique ({})", path.display()));
+        }
+        if metadata.is_dir() {
+            copy_tree(&path, &destination)?;
+        } else if metadata.is_file() {
+            fs::copy(&path, &destination).map_err(|error| format!("Échec de copie de {} : {error}", path.display()))?;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
-async fn load_model(app: AppHandle, service: State<'_, ModelService>, path: String) -> Result<Value, String> {
+async fn copy_model_to_library(app: AppHandle, path: String, category: String, name: String) -> Result<String, String> {
+    let source = validate_path(&path)?.to_path_buf();
+    let source_metadata = fs::symlink_metadata(&source).map_err(|error| format!("Dossier source indisponible : {error}"))?;
+    if !source_metadata.is_dir() || source_metadata.file_type().is_symlink() { return Err("Le dossier source doit être un dossier réel, non un lien symbolique.".into()); }
+    let group = match category.as_str() {
+        "ASR" => "ASR",
+        "Translation" => "TRANSLATION",
+        "TTS" => "TTS",
+        "Voice Cloning" => "VOICE_CLONING",
+        "VAD" => "VAD",
+        "Other" => "OTHER",
+        _ => "UNKNOWN",
+    };
+    let library = app.path().app_data_dir().map_err(|error| format!("Répertoire de données VOXORA inaccessible : {error}"))?.join("VOXORA-MODELS");
+    if library.starts_with(&source) {
+        return Err("Copie refusée : choisissez un dossier source extérieur à VOXORA-MODELS.".into());
+    }
+    let parent = library.join(group);
+    fs::create_dir_all(&parent).map_err(|error| format!("Impossible de créer la bibliothèque : {error}"))?;
+    let stem = safe_path_component(&name, "local-model");
+    let mut target = parent.join(&stem);
+    let mut suffix = 2;
+    while target.exists() {
+        target = parent.join(format!("{stem}-{suffix}"));
+        suffix += 1;
+    }
+    match copy_tree(&source, &target) {
+        Ok(()) => Ok(target.to_string_lossy().into_owned()),
+        Err(error) => {
+            let _ = fs::remove_dir_all(&target);
+            Err(error)
+        }
+    }
+}
+
+#[tauri::command]
+async fn model_memory_status(app: AppHandle, service: State<'_, ModelService>) -> Result<Value, String> {
+    service.with_worker(&app, |worker| worker.request(json!({ "command": "memory" })))
+}
+
+#[tauri::command]
+async fn inspect_model_directory(app: AppHandle, service: State<'_, ModelService>, path: String, adapter_hint: Option<String>, category_hint: Option<String>) -> Result<Value, String> {
     validate_path(&path)?;
-    let result = service.with_worker(&app, |worker| worker.request(json!({ "command": "load", "path": path })));
+    service.with_worker(&app, |worker| worker.request(json!({ "command": "inspect", "path": path, "adapterHint": adapter_hint, "categoryHint": category_hint })))
+}
+
+#[tauri::command]
+async fn load_model(app: AppHandle, service: State<'_, ModelService>, path: String, adapter_hint: Option<String>) -> Result<Value, String> {
+    validate_path(&path)?;
+    let result = service.with_worker(&app, |worker| worker.request(json!({ "command": "load", "path": path, "adapterHint": adapter_hint })));
     if result.is_err() {
         if let Ok(mut slot) = service.worker.lock() { slot.take(); }
     }
@@ -131,6 +198,23 @@ async fn transcribe_model_audio(app: AppHandle, service: State<'_, ModelService>
     validate_path(&audio_path)?;
     let result = service.with_worker(&app, |worker| worker.request(json!({
         "command": "transcribe", "audioPath": audio_path, "language": language, "task": "transcribe"
+    })));
+    if result.is_err() {
+        if let Ok(mut slot) = service.worker.lock() { slot.take(); }
+    }
+    result
+}
+
+#[tauri::command]
+async fn translate_model_text(app: AppHandle, service: State<'_, ModelService>, text: String) -> Result<Value, String> {
+    if text.trim().is_empty() {
+        return Err("Saisissez un texte à traduire.".into());
+    }
+    if text.chars().count() > 1000 {
+        return Err("Le texte de test est limité à 1000 caractères.".into());
+    }
+    let result = service.with_worker(&app, |worker| worker.request(json!({
+        "command": "translate", "text": text
     })));
     if result.is_err() {
         if let Ok(mut slot) = service.worker.lock() { slot.take(); }
@@ -208,8 +292,11 @@ pub fn run() {
             receiver_health,
             set_original_mix,
             inspect_model_directory,
+            model_memory_status,
+            copy_model_to_library,
             load_model,
             transcribe_model_audio,
+            translate_model_text,
             synthesize_model_speech,
             unload_model
         ])

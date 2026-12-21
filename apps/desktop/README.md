@@ -1,42 +1,32 @@
-# VOXORA AI Desktop — gestion des modèles locaux
+# VOXORA AI Desktop — VOXORA AI Model Manager
 
-VOXORA référence des dossiers de modèles externes sans copier leurs poids. Le runtime local autonome embarque deux adaptateurs CPU : Faster-Whisper/CTranslate2 pour l’ASR et Piper/ONNX Runtime pour la synthèse vocale. Aucun poids n’est inclus dans l’installateur ni téléchargé par l’application.
+Le gestionnaire sépare un inventaire générique des dossiers (parcours récursif, tailles, extensions, lisibilité, SHA-256 et doublons) des adaptateurs qui reconnaissent et valident une architecture. Le registre Python est extensible via `ModelRegistry.register(ModelFamilyAdapter)`; les adaptateurs d’inférence sont enregistrés séparément via `register_engine_adapter(EngineAdapter)`. Un dossier non reconnu reste « inconnu » et ne peut pas être chargé sans moteur validé.
 
-## Import et exécution
+## Groupes et moteurs initiaux
 
-Dans **Bibliothèque IA** du shell Tauri, sélectionnez le dossier qui contient le modèle lui-même.
+- **ASR — Faster-Whisper/CTranslate2** : configuration, `model.bin`, tokenizer et `vocabulary.*`; exécution CPU int8, un worker.
+- **Translation — Transformers/MarianMT** : détecte `model.safetensors`, `pytorch_model.bin` ou les index/shards, SentencePiece, vocabulaire et configuration. La traduction de test s’exécute localement, en CPU.
+- **TTS — Piper/ONNX Runtime** : détecte la paire de fichiers ONNX et sidecar JSON associée, quel que soit le nom de la voix.
+- Voice Cloning, VAD et Other sont proposés comme groupes réservés aux prochains adaptateurs.
 
-### Faster-Whisper / CTranslate2
+Les règles et composants obligatoires/facultatifs sont déclarés par les adaptateurs de famille dans `model_engine/model_registry.py`. Les runtimes d’inférence sont isolés par moteur dans `model_engine/voxora_engine.py`. Une seule instance de modèle est chargée à la fois pour contenir l’usage RAM; une estimation de mémoire est vérifiée avant chargement, les erreurs d’allocation sont explicites et la bibliothèque affiche la RAM disponible périodiquement.
 
-Le précontrôle attend `model.bin`, `config.json`, `tokenizer.json` et `vocabulary.*`; `preprocessor_config.json` est facultatif. Le chargement réel se fait en CPU int8, avec un worker et un nombre de threads plafonné. Pour tester, choisissez un fichier audio local et VOXORA affiche la transcription et ses segments au-dessus de la bibliothèque.
+## Importation
 
-### Piper / ONNX Runtime
+Dans **Bibliothèque IA**, sélectionnez le groupe, éventuellement l’adaptateur, puis un dossier local. Le gestionnaire propose deux modes : référencer le chemin original sans le modifier, ou copier vers le répertoire applicatif `VOXORA-MODELS/<GROUPE>/<NOM>`; la copie refuse les liens symboliques et ne remplace pas un dossier existant. Les métadonnées calculées sont stockées dans le registre local de l’application; aucun manifeste n’est écrit dans le dossier modèle source.
 
-Le modèle ONNX doit être accompagné de son sidecar Piper JSON : par exemple `model.onnx` et `model.onnx.json`. Un éventuel `config.json` supplémentaire est détecté, mais n’est pas utilisé comme substitut au sidecar Piper. Celui-ci doit contenir la configuration vocale attendue par Piper (audio, phonèmes, correspondance des IDs, etc.).
+L’import et la validation ne signifient pas que le moteur est chargé. « Chargé » n’apparaît qu’après l’initialisation native effective. Faster-Whisper expose le texte et les segments transcrits; MarianMT expose le texte traduit; Piper génère un WAV local distinct de l’audio de capture.
 
-Après chargement, saisissez une phrase de test et choisissez **Générer et écouter**. Le runtime synthétise un WAV local, renvoyé au frontend pour lecture. Ce WAV n’est pas envoyé dans le canal de capture ou de transcription, afin d’éviter les boucles audio. La synthèse limite le texte de test à 1000 caractères et le runtime ONNX utilise CPU avec un pool de threads borné.
+## Dépendances et modèle de données
 
-Dans les deux cas, la validation de structure ne prouve pas que le modèle fonctionne : l’état « Chargé » ne suit qu’une initialisation réussie du runtime. Une erreur de chargement ou de génération reste visible dans la bibliothèque. Décharger ou quitter l’application termine le processus isolé et libère les ressources natives. Retirer un dossier de la bibliothèque ne supprime pas ses fichiers.
+Le bundle Windows inclut les runtimes CPU Faster-Whisper, Piper/ONNX Runtime et Transformers/PyTorch. Il n’inclut aucun poids. Aucun modèle n’est téléchargé automatiquement. Pour le développement : `python -m pip install -r model_engine/requirements.txt`.
 
-Les anciens manifestes JSON importés restent dans l’ancien stockage local et ne sont pas traités comme des modèles exécutables.
+Le manifeste comprend identifiant stable du dossier, nom, catégorie, architecture, moteur, version et licence si présents, chemin, liste des fichiers, rôles/extensions, taille, empreinte SHA-256, fichiers requis/facultatifs, doublons et états de validation/chargement. Les répertoires externes restent gérés comme des références, sauf si l’utilisateur choisit explicitement la copie.
 
-## Installation et développement
+## Vérification
 
-Le bundle Windows GitHub Actions contient un exécutable Python autonome construit avec PyInstaller, Faster-Whisper/CTranslate2, Piper et ONNX Runtime. Les modèles eux-mêmes restent séparés de l’application. La CI importe les runtimes et passe l’autodiagnostic du binaire; cela ne constitue pas un test de chargement d’un vrai modèle.
+- `cd apps/desktop && npm test && npm run build` — tests front-end et compilation Vite/TypeScript.
+- `python -m unittest discover -s model_engine -p 'test_*.py' -v` — dossiers synthétiques incomplets/invalides, hash, détection Marian des deux formats de poids, règles Piper/Faster-Whisper et erreurs.
+- Tests opt-in avec poids/audio réels : ASR (`VOXORA_TEST_MODEL_DIR`, `VOXORA_TEST_AUDIO`), MarianMT (`VOXORA_TEST_TRANSLATION_MODEL_DIR`, optionnel `VOXORA_TEST_TRANSLATION_TEXT`) et Piper (`VOXORA_TEST_PIPER_MODEL_DIR`, optionnel `VOXORA_TEST_PIPER_TEXT`). Sans ces chemins explicites, ils sont ignorés.
 
-Pour `tauri dev`, installer les dépendances avec `python -m pip install -r model_engine/requirements.txt`. Les poids et un audio de test doivent être fournis séparément. Aucun poids de modèle volumineux n’est téléchargé par les tests du dépôt.
-
-## Tests
-
-- `cd apps/desktop && npm test && npm run build` — tests du frontend et compilation TypeScript/React.
-- `python -m unittest discover -s model_engine -p 'test_*.py' -v` — fixtures de détection Faster-Whisper et Piper, composants manquants/illisibles et configurations invalides. Les tests avec vrais modèles sont ignorés sans chemins explicites.
-- Test réel ASR opt-in : fournir `VOXORA_TEST_MODEL_DIR` et `VOXORA_TEST_AUDIO`.
-- Test réel Piper opt-in : fournir `VOXORA_TEST_PIPER_MODEL_DIR` vers le dossier contenant le `.onnx` et son `.onnx.json`; optionnellement `VOXORA_TEST_PIPER_TEXT`.
-
-## Limites actuelles
-
-- OPUS-MT/Transformers et Silero VAD ne sont pas encore implémentés.
-- Téléchargements et reprises, vérification d’empreintes officielles et copie dans un répertoire central `VOXORA-MODELS` restent à faire.
-- L’ASR n’est pas encore relié au flux audio live du Studio; la transcription testée depuis la bibliothèque vient d’un fichier choisi par l’utilisateur.
-- La lecture WAV de Piper est disponible dans la bibliothèque, mais elle n’est pas encore intégrée au mixage ou au doublage live.
-- Le précontrôle Piper vérifie le sidecar et ses champs de base; la compatibilité ONNX complète est déterminée par ONNX Runtime lors de son chargement réel.
+**Limites de la validation actuelle :** le bac à sable ne contient pas les poids Systran, Helsinki-NLP ou Piper et son accès réseau autorisé ne permet pas de récupérer les fichiers Hugging Face. Ainsi, les tests unitaires d’inventaire ne sont pas des tests de chargement réel ou de traduction/synthèse réelle. Il faut fournir les trois dossiers de modèle et les entrées nécessaires sur un poste autorisé pour exécuter les trois essais opt-in.

@@ -60,7 +60,9 @@ export function readManagedModels(storage: Pick<Storage, 'getItem'> = localStora
       && typeof item.importedAt === 'string' && Array.isArray(item.files)
       && Array.isArray(item.missingFiles) && Array.isArray(item.errors) && Array.isArray(item.warnings)
       && ['imported', 'verifying', 'incomplete', 'incompatible', 'ready_to_load', 'loading', 'loaded', 'error_loading'].includes(item.status)))
-      .map((item) => item.status === 'loaded' || item.status === 'loading' ? { ...item, status: 'imported' as const, loaded: false } : item);
+      .map((item) => item.status === 'loaded' || item.status === 'loading' || item.loaded
+      ? { ...item, status: 'imported' as const, loaded: false, manifest: item.manifest ? { ...item.manifest, loadStatus: 'not_loaded' } : item.manifest }
+      : item);
   } catch {
     return [];
   }
@@ -77,6 +79,12 @@ export function managedModelFromInspection(id: string, name: string, inspection:
     path: inspection.path,
     engine: inspection.engine,
     category: inspection.category,
+    architecture: inspection.architecture,
+    modelVersion: inspection.modelVersion,
+    minimumEngineVersion: inspection.minimumEngineVersion,
+    maximumEngineVersion: inspection.maximumEngineVersion,
+    license: inspection.license,
+    manifest: inspection.manifest,
     totalBytes: inspection.totalBytes,
     files: inspection.files,
     missingFiles: inspection.missingFiles,

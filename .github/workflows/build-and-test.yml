@@ -87,7 +87,7 @@ jobs:
           cache-dependency-path: model_engine/requirements.txt
       - name: Install CPU ASR/TTS runtime build dependencies (no model weights)
         run: python -m pip install -r model_engine/requirements.txt
-      - name: Build and smoke-test bundled CPU ASR/TTS runtime
+      - name: Build and smoke-test bundled CPU model runtime
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -102,6 +102,8 @@ jobs:
             '--collect-all', 'faster_whisper', '--collect-all', 'ctranslate2',
             '--collect-all', 'tokenizers', '--collect-all', 'av',
             '--collect-all', 'piper_tts', '--collect-all', 'onnxruntime',
+            '--collect-all', 'transformers', '--collect-all', 'torch',
+            '--collect-all', 'sentencepiece', '--collect-all', 'safetensors',
             (Join-Path $env:GITHUB_WORKSPACE 'model_engine/voxora_engine.py')
           )
           python @arguments

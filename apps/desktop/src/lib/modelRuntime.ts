@@ -1,18 +1,28 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { ModelInspection, ModelSpeechSynthesis, ModelTranscription } from './types';
+import type { ModelInspection, ModelMemorySnapshot, ModelSpeechSynthesis, ModelTranscription, ModelTranslation } from './types';
 
 function assertDesktop(): void {
   if (!isTauri()) throw new Error('La gestion des dossiers et l’inférence nécessitent le shell VOXORA AI installé.');
 }
 
-export async function inspectModelDirectory(path: string): Promise<ModelInspection> {
+export async function copyModelToLibrary(path: string, category: string, name: string): Promise<string> {
   assertDesktop();
-  return invoke<ModelInspection>('inspect_model_directory', { path });
+  return invoke<string>('copy_model_to_library', { path, category, name });
 }
 
-export async function loadModel(path: string): Promise<{ status: 'loaded'; path: string; engine: string; device: string; computeType?: string }> {
+export async function getModelMemoryStatus(): Promise<ModelMemorySnapshot | null> {
   assertDesktop();
-  return invoke('load_model', { path });
+  return invoke<ModelMemorySnapshot | null>('model_memory_status');
+}
+
+export async function inspectModelDirectory(path: string, adapterHint?: string, categoryHint?: string): Promise<ModelInspection> {
+  assertDesktop();
+  return invoke<ModelInspection>('inspect_model_directory', { path, adapterHint: adapterHint || null, categoryHint: categoryHint || null });
+}
+
+export async function loadModel(path: string, adapterHint?: string): Promise<{ status: 'loaded'; path: string; engine: string; device: string; computeType?: string }> {
+  assertDesktop();
+  return invoke('load_model', { path, adapterHint: adapterHint || null });
 }
 
 export async function unloadModel(): Promise<{ status: 'unloaded'; alreadyUnloaded: boolean }> {
@@ -23,6 +33,11 @@ export async function unloadModel(): Promise<{ status: 'unloaded'; alreadyUnload
 export async function transcribeModelAudio(audioPath: string, language?: string): Promise<ModelTranscription> {
   assertDesktop();
   return invoke<ModelTranscription>('transcribe_model_audio', { audioPath, language: language || null });
+}
+
+export async function translateModelText(text: string): Promise<ModelTranslation> {
+  assertDesktop();
+  return invoke<ModelTranslation>('translate_model_text', { text });
 }
 
 export async function synthesizeModelSpeech(text: string): Promise<ModelSpeechSynthesis> {

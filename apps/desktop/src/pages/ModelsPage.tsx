@@ -7,7 +7,8 @@ import {
   Trash2, Unplug, Volume2,
 } from 'lucide-react';
 import { EmptyState, PageHeading, SectionCard } from '../components/Primitives';
-import type { ManagedModel, ModelSpeechSynthesis, ModelTranscription } from '../lib/types';
+import { getModelMemoryStatus } from '../lib/modelRuntime';
+import type { ManagedModel, ModelMemorySnapshot, ModelSpeechSynthesis, ModelTranscription, ModelTranslation } from '../lib/types';
 
 const STATUS_LABEL: Record<ManagedModel['status'], string> = {
   imported: 'Importé', verifying: 'Vérification en cours', incomplete: 'Incomplet', incompatible: 'Incompatible',
@@ -31,14 +32,15 @@ function wavObjectUrl(encoded: string): string {
 }
 
 export function ModelsPage({
-  models, onImport, onVerify, onLoad, onUnload, onTranscribe, onSynthesize, onRemove,
+  models, onImport, onVerify, onLoad, onUnload, onTranscribe, onTranslate, onSynthesize, onRemove,
 }: {
   models: ManagedModel[];
-  onImport: (path: string) => Promise<void>;
-  onVerify: (model: ManagedModel) => Promise<void>;
+  onImport: (path: string, adapterHint?: string, mode?: 'reference' | 'copy', categoryHint?: string) => Promise<void>;
+  onVerify: (model: ManagedModel, adapterHint?: string) => Promise<void>;
   onLoad: (model: ManagedModel) => Promise<void>;
   onUnload: () => Promise<void>;
   onTranscribe: (audioPath: string) => Promise<ModelTranscription>;
+  onTranslate: (text: string) => Promise<ModelTranslation>;
   onSynthesize: (text: string) => Promise<ModelSpeechSynthesis>;
   onRemove: (model: ManagedModel) => void;
 }) {
@@ -46,6 +48,13 @@ export function ModelsPage({
   const [message, setMessage] = useState<{ kind: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [transcription, setTranscription] = useState<ModelTranscription | null>(null);
   const [speechText, setSpeechText] = useState('Bonjour. Ceci est un essai de synthèse vocale française avec Piper.');
+  const [translationText, setTranslationText] = useState('Hello, this is a local translation test.');
+  const [translationResult, setTranslationResult] = useState<{ result: ModelTranslation; modelId: string } | null>(null);
+  const [groupFilter, setGroupFilter] = useState('all');
+  const [importGroup, setImportGroup] = useState('auto');
+  const [adapterChoice, setAdapterChoice] = useState('auto');
+  const [importMode, setImportMode] = useState<'reference' | 'copy'>('reference');
+  const [memory, setMemory] = useState<ModelMemorySnapshot | null>(null);
   const [speechAudio, setSpeechAudio] = useState<{ url: string; result: ModelSpeechSynthesis; modelId: string } | null>(null);
   const desktop = isTauri();
   const loadedModel = models.find((model) => model.loaded);
@@ -54,6 +63,15 @@ export function ModelsPage({
     const url = speechAudio?.url;
     return () => { if (url) URL.revokeObjectURL(url); };
   }, [speechAudio?.url]);
+
+  useEffect(() => {
+    if (!desktop) return;
+    let alive = true;
+    const refresh = () => { void getModelMemoryStatus().then((value) => { if (alive) setMemory(value); }).catch(() => undefined); };
+    refresh();
+    const timer = window.setInterval(refresh, 15000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [desktop]);
 
   const run = async (label: string, action: () => Promise<void>) => {
     setBusy(label);
@@ -70,7 +88,7 @@ export function ModelsPage({
     }
     try {
       const selected = await open({ directory: true, multiple: false, title: 'Choisir le dossier complet du modèle local' });
-      if (typeof selected === 'string') await run('import', () => onImport(selected));
+      if (typeof selected === 'string') await run('import', () => onImport(selected, adapterChoice === 'auto' ? undefined : adapterChoice, importMode, importGroup === 'auto' ? undefined : importGroup));
     } catch (error) {
       setMessage({ kind: 'error', text: error instanceof Error ? error.message : 'Impossible de sélectionner ce dossier.' });
     }
@@ -105,29 +123,60 @@ export function ModelsPage({
     setMessage({ kind: 'success', text: `Synthèse Piper terminée : ${result.duration.toFixed(1).replace('.', ',')} s d’audio WAV généré localement.` });
   });
 
+  const translate = (modelId: string) => run(`translate:${modelId}`, async () => {
+    setTranslationResult(null);
+    const result = await onTranslate(translationText);
+    setTranslationResult({ result, modelId });
+    setMessage({ kind: 'success', text: 'Traduction exécutée localement par le modèle chargé.' });
+  });
+
+  const visibleModels = groupFilter === 'all' ? models : models.filter((model) => model.category.toLocaleLowerCase() === groupFilter.toLocaleLowerCase());
+  const groupOptions = ['all', 'ASR', 'Translation', 'TTS', 'Voice Cloning', 'VAD', 'Other', 'Inconnu'];
+  const allowedAdapters: Record<string, { id: string; name: string }[]> = {
+    auto: [], ASR: [{ id: 'faster-whisper', name: 'Faster-Whisper / CTranslate2' }],
+    Translation: [{ id: 'transformers', name: 'Transformers / MarianMT' }],
+    TTS: [{ id: 'piper-onnxruntime', name: 'Piper / ONNX Runtime' }],
+    'Voice Cloning': [], VAD: [], Other: [],
+  };
+  const adapterOptions = importGroup === 'auto'
+    ? [{ id: 'auto', name: 'Détection automatique' }, ...Object.values(allowedAdapters).flat()]
+    : [{ id: 'auto', name: 'Détection automatique' }, ...(allowedAdapters[importGroup] || [])];
   const audioResult = speechAudio ? models.find((model) => model.id === speechAudio.modelId) : undefined;
 
   return <>
-    <PageHeading eyebrow="RESSOURCES LOCALES" title="Bibliothèque IA" description="Ajoutez un dossier local, vérifiez ses composants, puis chargez le moteur adapté à sa catégorie. Aucun poids n’est téléchargé automatiquement." action={<button className="button button-primary" onClick={() => void chooseModelFolder()} disabled={!desktop || busy !== null}><FolderOpen size={16} /> Sélectionner un dossier</button>} />
+    <PageHeading eyebrow="RESSOURCES LOCALES" title="Bibliothèque IA" description="Ajoutez un dossier local, vérifiez ses composants, puis chargez le moteur adapté à sa catégorie. Aucun poids n’est téléchargé automatiquement." action={<button className="button button-primary" onClick={() => void chooseModelFolder()} disabled={!desktop || busy !== null}>{busy === 'import' ? <LoaderCircle className="spin" size={16} /> : <FolderOpen size={16} />}{busy === 'import' ? 'Analyse / importation…' : 'Sélectionner un dossier'}</button>} />
 
-    <section className="model-library-banner"><div className="model-library-symbol"><Boxes size={22} /></div><div><strong>Le statut « chargé » exige l’initialisation du moteur.</strong><p>Faster-Whisper sert à tester une transcription; Piper produit un fichier audio local distinct, avec lecteur intégré. Aucun audio généré n’est renvoyé vers le canal de capture.</p></div><span className="metadata-only-badge">ASR · TTS</span></section>
+    <section className="model-library-banner"><div className="model-library-symbol"><Boxes size={22} /></div><div><strong>VOXORA AI Model Manager · bibliothèques séparées par groupe.</strong><p>Un inventaire générique construit un manifeste; des adaptateurs valident Faster-Whisper, MarianMT/Transformers ou Piper. Importer n’initialise jamais les moteurs; un seul modèle est chargé à la fois pour limiter la RAM.</p></div><span className="metadata-only-badge">ASR · TR · TTS</span></section>
     {!desktop ? <div className="model-runtime-alert"><ShieldAlert size={17} /><span>Les commandes natives et l’inférence ne sont pas disponibles dans l’aperçu navigateur. Utilise le shell Tauri Windows.</span></div> : null}
     {message ? <div className={`import-message ${message.kind}`} role="status"><AlertTriangle size={16} />{message.text}<button aria-label="Fermer le message" onClick={() => setMessage(null)}>×</button></div> : null}
 
+    <div className="model-manager-toolbar">
+      <label>Groupe affiché<select value={groupFilter} onChange={(event) => setGroupFilter(event.currentTarget.value)}>{groupOptions.map((group) => <option key={group} value={group}>{group === 'all' ? 'Tous les groupes' : group}</option>)}</select></label>
+      <label>Groupe à importer<select value={importGroup} onChange={(event) => { setImportGroup(event.currentTarget.value); setAdapterChoice('auto'); }}>{['auto', 'ASR', 'Translation', 'TTS', 'Voice Cloning', 'VAD', 'Other'].map((group) => <option key={group} value={group}>{group === 'auto' ? 'Détection automatique' : group}</option>)}</select></label>
+      <label>Moteur / architecture<select value={adapterChoice} onChange={(event) => setAdapterChoice(event.currentTarget.value)}>{adapterOptions.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}</select></label>
+      <label>Mode d’importation<select value={importMode} onChange={(event) => setImportMode(event.currentTarget.value as 'reference' | 'copy')}><option value="reference">Référencer le dossier existant</option><option value="copy">Copier dans VOXORA-MODELS</option></select></label>
+      <small>Le choix d’un moteur impose ses règles; un dossier non reconnu reste incompatible. {memory ? `RAM disponible ${formatBytes(memory.availableBytes)} / ${formatBytes(memory.totalBytes)}.` : ''}</small>
+    </div>
+
     {transcription ? <SectionCard title="Transcription du test audio" subtitle={`${transcription.language} · ${transcription.duration.toFixed(1).replace('.', ',')} s audio · confiance langue ${(transcription.languageProbability * 100).toFixed(0)} %`}>
       <div className="transcription-result"><strong>{transcription.text || 'Aucun texte détecté dans cet audio.'}</strong>{transcription.segments.map((segment, index) => <p key={`${segment.start}-${index}`}><time>{segment.start.toFixed(2)}–{segment.end.toFixed(2)} s</time>{segment.text}</p>)}</div>
+    </SectionCard> : null}
+
+    {translationResult ? <SectionCard title="Résultat de traduction" subtitle={`${models.find((model) => model.id === translationResult.modelId)?.name || 'Modèle local'} · Transformers / MarianMT`}>
+      <div className="translation-test-result"><div><small>Texte source</small><p>{translationResult.result.sourceText}</p></div><div><small>Traduction générée localement</small><p>{translationResult.result.translatedText}</p></div></div>
     </SectionCard> : null}
 
     {speechAudio && audioResult ? <SectionCard title="Écouter la synthèse française" subtitle={`${audioResult.name} · ${speechAudio.result.sampleRate.toLocaleString('fr-FR')} Hz · ${speechAudio.result.duration.toFixed(1).replace('.', ',')} s`}>
       <div className="speech-test-result"><p>{speechAudio.result.text}</p><audio controls preload="metadata" src={speechAudio.url}>Lecture audio non prise en charge par ce navigateur.</audio><small>WAV généré localement. Ce retour vocal reste séparé de l’audio source et n’est pas envoyé au récepteur.</small></div>
     </SectionCard> : null}
 
-    <SectionCard title="Modèles locaux" subtitle={`${models.length} dossier${models.length === 1 ? '' : 's'} référencé${models.length === 1 ? '' : 's'}`}>
-      {models.length === 0 ? <EmptyState title="Aucun modèle local ajouté" description="Sélectionne le dossier complet d’un modèle Faster-Whisper ou Piper. VOXORA conserve le chemin sans copier les poids." /> : (
+    <SectionCard title="VOXORA AI Model Manager" subtitle={`${visibleModels.length} modèle${visibleModels.length === 1 ? '' : 's'} affiché${visibleModels.length === 1 ? '' : 's'} sur ${models.length} référencé${models.length === 1 ? '' : 's'}`}>
+      {visibleModels.length === 0 ? <EmptyState title={models.length ? 'Aucun modèle dans ce groupe' : 'Aucun modèle local ajouté'} description="Choisis un groupe et sélectionne un dossier local. Les originaux restent référencés en place; le manifeste est enregistré dans la bibliothèque." /> : (
         <div className="managed-model-list">
-          {models.map((model) => {
+          {visibleModels.map((model) => {
             const active = model.loaded;
-            const tts = model.category === 'TTS' || model.engine === 'piper';
+            const tts = model.category === 'TTS' || model.engine === 'piper-onnxruntime' || model.engine === 'piper';
+            const translation = model.category === 'Translation' || model.engine === 'transformers';
             const canLoad = model.status === 'ready_to_load' || model.status === 'error_loading';
             const TaskIcon = tts ? Volume2 : model.category === 'ASR' ? Mic2 : Languages;
             return <article className={`managed-model-card ${active ? 'model-is-loaded' : ''}`} key={model.id}>
@@ -139,7 +188,8 @@ export function ModelsPage({
               <div className="managed-model-meta">
                 <span><HardDrive size={14} />{formatBytes(model.totalBytes)}</span>
                 <span><MapPin size={14} /><code title={model.path}>{model.path}</code></span>
-                <span><Cpu size={14} />{tts ? 'CPU · ONNX Runtime' : 'CPU · int8 · 1 worker'}</span>
+                <span><Cpu size={14} />CPU · {model.category === 'ASR' ? 'CTranslate2 int8' : model.category === 'Translation' ? 'Transformers / PyTorch' : model.category === 'TTS' ? 'ONNX Runtime' : 'moteur non identifié'}</span>
+                <span>Architecture : {model.architecture || 'inconnue'} · Version : {model.modelVersion || 'inconnue'} · Licence : {model.license || 'inconnue'}</span>
               </div>
 
               {model.errors.length > 0 ? <ul className="model-findings errors">{model.errors.map((error) => <li key={error}><AlertTriangle size={13} />{error}</li>)}</ul> : null}
@@ -148,17 +198,18 @@ export function ModelsPage({
 
               <details className="detected-files-details">
                 <summary><FileCheck2 size={14} />{model.files.length} fichier{model.files.length === 1 ? '' : 's'} détecté{model.files.length === 1 ? '' : 's'} <ChevronDown size={14} /></summary>
-                <div className="detected-file-list">{model.files.map((file) => <div className="detected-file" key={file.path}><span className={file.readable ? 'file-ok' : 'file-error'}>{file.readable ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}</span><code>{file.path}</code><small>{formatBytes(file.size)}</small></div>)}</div>
+                <div className="detected-file-list">{model.files.map((file) => <div className="detected-file" key={file.path}><span className={file.readable ? 'file-ok' : 'file-error'}>{file.readable ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}</span><code>{file.path}</code><small>{formatBytes(file.size)}{file.sha256 ? ` · SHA-256 ${file.sha256.slice(0, 12)}…` : ''}</small></div>)}</div>
               </details>
 
+              {active && translation ? <div className="translation-test-form"><label htmlFor={`translation-text-${model.id}`}>Texte anglais à traduire vers le français</label><textarea id={`translation-text-${model.id}`} rows={3} maxLength={1000} value={translationText} onChange={(event) => setTranslationText(event.currentTarget.value)} /><div><small>{translationText.length}/1000 caractères · modèle et tokenizer chargés localement</small><button className="button button-primary button-small" onClick={() => void translate(model.id)} disabled={!desktop || busy !== null || !translationText.trim()}>{busy === `translate:${model.id}` ? <LoaderCircle className="spin" size={14} /> : <Languages size={14} />}Traduire</button></div></div> : null}
               {active && tts ? <div className="piper-test-form"><label htmlFor={`piper-text-${model.id}`}>Texte de test en français</label><textarea id={`piper-text-${model.id}`} rows={3} maxLength={1000} value={speechText} onChange={(event) => setSpeechText(event.currentTarget.value)} placeholder="Écris une phrase courte à faire prononcer…"/><div><small>{speechText.length}/1000 caractères · sortie locale séparée</small><button className="button button-primary button-small" onClick={() => void synthesize(model.id)} disabled={!desktop || busy !== null || !speechText.trim()}>{busy === `synthesize:${model.id}` ? <LoaderCircle className="spin" size={14} /> : <Volume2 size={14} />}Générer et écouter</button></div></div> : null}
 
               <div className="managed-model-actions">
-                <button className="button button-outline button-small" onClick={() => void run(`verify:${model.id}`, () => onVerify(model))} disabled={!desktop || busy !== null}>
+                <button className="button button-outline button-small" onClick={() => void run(`verify:${model.id}`, () => onVerify(model, adapterChoice === 'auto' ? undefined : adapterChoice))} disabled={!desktop || busy !== null}>
                   {busy === `verify:${model.id}` ? <LoaderCircle className="spin" size={14} /> : <RefreshCw size={14} />}Vérifier
                 </button>
                 {active ? <>
-                  {!tts ? <button className="button button-outline button-small" onClick={() => void chooseAudio()} disabled={!desktop || busy !== null}><Play size={14} />Tester une transcription</button> : null}
+                  {model.category === 'ASR' ? <button className="button button-outline button-small" onClick={() => void chooseAudio()} disabled={!desktop || busy !== null}><Play size={14} />Tester une transcription</button> : null}
                   <button className="button button-danger button-small" onClick={() => void run('unload', onUnload)} disabled={busy !== null}><Power size={14} />Décharger</button>
                 </> : <button className="button button-primary button-small" onClick={() => void run(`load:${model.id}`, () => onLoad(model))} disabled={!desktop || !canLoad || busy !== null || Boolean(loadedModel)} title={!canLoad ? 'Le dossier ou ses dépendances ne sont pas prêts.' : undefined}>
                   {busy === `load:${model.id}` ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />}Charger le modèle
@@ -171,6 +222,6 @@ export function ModelsPage({
       )}
     </SectionCard>
 
-    <div className="manifest-help"><AlertTriangle size={16} /><div><strong>Moteurs intégrés à cette étape : Faster-Whisper et Piper</strong><span>Piper attend un fichier ONNX et son sidecar JSON. OPUS-MT/Transformers et Silero VAD ne sont pas encore intégrés. Le téléchargement et le répertoire central restent à venir.</span></div></div>
+    <div className="manifest-help"><AlertTriangle size={16} /><div><strong>Adaptateurs intégrés : Faster-Whisper, Transformers/MarianMT et Piper/ONNX</strong><span>Les groupes Voice Cloning et VAD sont réservés pour les prochains adaptateurs. Les moteurs ne chargent qu’un modèle à la fois; les poids restent locaux et ne sont jamais téléchargés automatiquement.</span></div></div>
   </>;
 }

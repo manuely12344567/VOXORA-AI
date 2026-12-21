@@ -424,3 +424,17 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .speech-test-result { display: grid; gap: 10px; padding: 12px; border: 1px solid #e5edf2; border-radius: 8px; background: #f9fbfc; }
 .speech-test-result p { margin: 0; color: #425a6e; font-size: 10px; line-height: 1.6; white-space: pre-wrap; }
 .speech-test-result audio { width: 100%; height: 38px; }
+.model-manager-toolbar { display: grid; grid-template-columns: repeat(3, minmax(150px, 1fr)); gap: 10px; align-items: end; margin: 14px 0; padding: 14px 16px; border: 1px solid #e6edf1; border-radius: 10px; background: #fbfcfd; }
+.model-manager-toolbar label { display: grid; gap: 6px; color: #526a7c; font-size: 9px; font-weight: 700; }
+.model-manager-toolbar select { width: 100%; min-height: 34px; padding: 0 9px; border: 1px solid #dce6ec; border-radius: 7px; background: white; color: #30495c; font-size: 10px; }
+.model-manager-toolbar > small { grid-column: 1 / -1; color: #83929e; font-size: 8px; line-height: 1.5; }
+.translation-test-form { display: grid; gap: 8px; margin-top: 13px; padding: 12px; border: 1px solid #e3edf2; border-radius: 8px; background: #f8fbfc; }
+.translation-test-form label { color: #425a6e; font-size: 9px; font-weight: 700; }
+.translation-test-form textarea { width: 100%; min-height: 65px; resize: vertical; padding: 9px 10px; border: 1px solid #dfe8ee; border-radius: 7px; color: #344d61; background: #fff; font-size: 10px; line-height: 1.55; }
+.translation-test-form > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.translation-test-form small { color: #8292a0; font-size: 8px; line-height: 1.5; }
+.translation-test-result { display: grid; gap: 12px; padding: 12px; border: 1px solid #e5edf2; border-radius: 8px; background: #f9fbfc; }
+.translation-test-result > div { display: grid; gap: 5px; }
+.translation-test-result small { color: #8292a0; font-size: 8px; font-weight: 700; text-transform: uppercase; }
+.translation-test-result p { margin: 0; color: #425a6e; font-size: 11px; line-height: 1.6; white-space: pre-wrap; }
+@media (max-width: 760px) { .model-manager-toolbar { grid-template-columns: 1fr; } .model-manager-toolbar > small { grid-column: auto; } }

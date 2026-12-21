@@ -37,12 +37,46 @@ export interface ModelFileInfo {
   size: number;
   readable: boolean;
   error?: string;
+  extension?: string;
+  role?: string;
+  sha256?: string | null;
+}
+
+export interface ModelManifestRecord {
+  id: string;
+  name: string;
+  category: string;
+  architecture: string;
+  engine: string;
+  modelVersion: string;
+  minimumEngineVersion: string | null;
+  maximumEngineVersion: string | null;
+  path: string;
+  files: ModelFileInfo[];
+  requiredFiles: string[];
+  optionalFiles: string[];
+  totalBytes: number;
+  duplicateFiles: string[][];
+  license: string;
+  validationStatus: string;
+  loadStatus: string;
 }
 
 export interface ModelInspection {
+  id?: string;
+  name?: string;
   engine: string;
-  category: 'ASR' | 'Translation' | 'TTS' | 'VAD' | string;
+  architecture?: string;
+  category: 'ASR' | 'Translation' | 'TTS' | 'Voice Cloning' | 'VAD' | 'Other' | string;
   path: string;
+  modelVersion?: string;
+  minimumEngineVersion?: string | null;
+  maximumEngineVersion?: string | null;
+  license?: string;
+  manifest?: ModelManifestRecord | null;
+  requiredFiles?: string[];
+  optionalFiles?: string[];
+  duplicateFiles?: string[][];
   status: 'incomplete' | 'incompatible' | 'ready_to_load';
   totalBytes: number;
   files: ModelFileInfo[];
@@ -53,6 +87,19 @@ export interface ModelInspection {
   dependencies: Record<string, boolean>;
   modelFile?: string | null;
   configFile?: string | null;
+}
+
+export interface ModelMemorySnapshot {
+  totalBytes: number;
+  availableBytes: number;
+}
+
+export interface ModelTranslation {
+  status: 'usable';
+  engine: string;
+  path: string;
+  sourceText: string;
+  translatedText: string;
 }
 
 export interface ModelSpeechSynthesis {
@@ -71,6 +118,12 @@ export interface ManagedModel {
   path: string;
   engine: string;
   category: string;
+  architecture?: string;
+  modelVersion?: string;
+  minimumEngineVersion?: string | null;
+  maximumEngineVersion?: string | null;
+  license?: string;
+  manifest?: ModelManifestRecord | null;
   totalBytes: number;
   files: ModelFileInfo[];
   missingFiles: string[];
