@@ -21,9 +21,6 @@ $tempRoot = $env:RUNNER_TEMP
 if (-not $tempRoot) { $tempRoot = $env:TEMP }
 New-Item -ItemType Directory -Force -Path $binaryDir | Out-Null
 
-Invoke-CheckedProcess 'python' @('--version') 'Python runtime check'
-Invoke-CheckedProcess 'python' @('-m', 'pip', 'install', '--upgrade', 'pip') 'Upgrade pip'
-Invoke-CheckedProcess 'python' @('-m', 'pip', 'install', '-r', (Join-Path $engineRoot 'requirements.txt')) 'Install Faster-Whisper build dependencies'
 Invoke-CheckedProcess 'python' @(
   '-m', 'PyInstaller', '--clean', '--noconfirm', '--onefile',
   '--name', 'voxora-engine',

@@ -85,7 +85,9 @@ jobs:
           python-version: '3.11'
           cache: pip
           cache-dependency-path: model_engine/requirements.txt
-      - name: Build bundled CPU Faster-Whisper runtime (no model weights)
+      - name: Install CPU Faster-Whisper runtime build dependencies (no model weights)
+        run: python -m pip install -r model_engine/requirements.txt
+      - name: Build bundled CPU Faster-Whisper runtime
         shell: pwsh
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./model_engine/build_windows.ps1
       - name: Build Windows installers with Tauri
