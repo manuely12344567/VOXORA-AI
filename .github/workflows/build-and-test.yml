@@ -87,7 +87,7 @@ jobs:
           cache-dependency-path: model_engine/requirements.txt
       - name: Build bundled CPU Faster-Whisper runtime (no model weights)
         shell: pwsh
-        run: .\model_engine\build_windows.ps1
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./model_engine/build_windows.ps1
       - name: Build Windows installers with Tauri
         working-directory: apps/desktop
         shell: pwsh
