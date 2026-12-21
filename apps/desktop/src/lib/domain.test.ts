@@ -1,17 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, readSettings } from './settings';
-import { parseModelManifest, readStoredModels } from './models';
+import { managedModelFromInspection, parseModelManifest, readManagedModels, readStoredModels } from './models';
 
 const memory = (value: string | null) => ({ getItem: () => value });
-
 const manifest = {
-  id: 'faster-whisper-base-en',
-  name: 'Whisper Base English',
-  task: 'transcription',
-  engine: 'faster-whisper',
-  version: '1.0.0',
-  license: 'MIT',
-  files: ['model.bin', 'config.json'],
+  id: 'faster-whisper-base-en', name: 'Whisper Base English', task: 'transcription',
+  engine: 'faster-whisper', version: '1.0.0', license: 'MIT', files: ['model.bin', 'config.json'],
 };
 
 describe('préférences locales', () => {
@@ -19,7 +13,6 @@ describe('préférences locales', () => {
     expect(readSettings(memory(null))).toEqual(DEFAULT_SETTINGS);
     expect(readSettings(memory('{invalid')).targetLanguage).toBe('fr');
   });
-
   it('borne le délai et le volume original, et restaure le mute', () => {
     const settings = readSettings(memory(JSON.stringify({ audioDelayMs: 5000, originalVolume: -2, originalMuted: true })));
     expect(settings.audioDelayMs).toBe(2000);
@@ -29,11 +22,10 @@ describe('préférences locales', () => {
   });
 });
 
-describe('bibliothèque de manifestes', () => {
-  it('valide les métadonnées sans prétendre charger les poids du modèle', () => {
+describe('bibliothèque de manifestes historiques', () => {
+  it('valide les champs de métadonnées sans les présenter comme un modèle exécutable', () => {
     expect(parseModelManifest(manifest)).toMatchObject({ id: manifest.id, task: 'transcription', files: manifest.files });
   });
-
   it('refuse les tâches inconnues, les identifiants et chemins dangereux', () => {
     expect(() => parseModelManifest({ ...manifest, task: 'unknown' })).toThrow(/Tâche inconnue/);
     expect(() => parseModelManifest({ ...manifest, id: '../escape' })).toThrow(/identifiant/);
@@ -41,9 +33,24 @@ describe('bibliothèque de manifestes', () => {
     expect(() => parseModelManifest({ ...manifest, files: ['C:\\models\\weights.bin'] })).toThrow(/chemin/);
     expect(() => parseModelManifest({ ...manifest, files: ['\\\\server\\share\\weights.bin'] })).toThrow(/chemin/);
   });
-
   it('ignore les entrées corrompues lors du chargement local', () => {
     const data = JSON.stringify([{ manifest, manifestFile: 'model.json', importedAt: '2026-12-20T00:00:00.000Z' }, { manifest: {} }]);
     expect(readStoredModels(memory(data))).toHaveLength(1);
+  });
+});
+
+describe('gestion des dossiers locaux', () => {
+  const inspection = {
+    engine: 'faster-whisper', category: 'ASR', path: 'D:/models/base.en', status: 'ready_to_load' as const,
+    totalBytes: 1024, files: [{ path: 'model.bin', size: 1024, readable: true }], detectedFiles: ['model.bin'],
+    missingFiles: [], errors: [], warnings: [], dependencies: { faster_whisper: true, ctranslate2: true },
+  };
+  it('enregistre le chemin externe et le résultat de l’inspection, sans dupliquer les poids', () => {
+    const record = managedModelFromInspection('id-1', 'base.en', inspection);
+    expect(record).toMatchObject({ path: inspection.path, totalBytes: 1024, status: 'ready_to_load', loaded: false });
+  });
+  it('ne restaure jamais un état chargé après redémarrage du shell', () => {
+    const saved = [{ id: 'id-2', name: 'base', path: 'D:/base', engine: 'faster-whisper', category: 'ASR', totalBytes: 1, files: [], missingFiles: [], status: 'loaded', loaded: true, importedAt: 'date', errors: [], warnings: [] }];
+    expect(readManagedModels(memory(JSON.stringify(saved)))[0]).toMatchObject({ status: 'imported', loaded: false });
   });
 });

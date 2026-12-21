@@ -1,6 +1,7 @@
-import type { ModelManifest, ModelTask, StoredModel } from './types';
+import type { ManagedModel, ModelInspection, ModelManifest, ModelTask, StoredModel } from './types';
 
 export const MODELS_KEY = 'voxora.models.v1';
+export const MANAGED_MODELS_KEY = 'voxora.managed-models.v1';
 const TASKS = new Set<ModelTask>(['transcription', 'translation', 'speech']);
 
 export function parseModelManifest(value: unknown): ModelManifest {
@@ -47,4 +48,42 @@ export function readStoredModels(storage: Pick<Storage, 'getItem'> = localStorag
 
 export function saveStoredModels(models: StoredModel[], storage: Pick<Storage, 'setItem'> = localStorage): void {
   storage.setItem(MODELS_KEY, JSON.stringify(models));
+}
+
+export function readManagedModels(storage: Pick<Storage, 'getItem'> = localStorage): ManagedModel[] {
+  try {
+    const value: unknown = JSON.parse(storage.getItem(MANAGED_MODELS_KEY) || '[]');
+    if (!Array.isArray(value)) return [];
+    return value.filter((item): item is ManagedModel => Boolean(item && typeof item === 'object'
+      && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.path === 'string'
+      && typeof item.engine === 'string' && typeof item.category === 'string'
+      && typeof item.importedAt === 'string' && Array.isArray(item.files)
+      && Array.isArray(item.missingFiles) && Array.isArray(item.errors) && Array.isArray(item.warnings)
+      && ['imported', 'verifying', 'incomplete', 'incompatible', 'ready_to_load', 'loading', 'loaded', 'error_loading'].includes(item.status)))
+      .map((item) => item.status === 'loaded' || item.status === 'loading' ? { ...item, status: 'imported' as const, loaded: false } : item);
+  } catch {
+    return [];
+  }
+}
+
+export function saveManagedModels(models: ManagedModel[], storage: Pick<Storage, 'setItem'> = localStorage): void {
+  storage.setItem(MANAGED_MODELS_KEY, JSON.stringify(models));
+}
+
+export function managedModelFromInspection(id: string, name: string, inspection: ModelInspection): ManagedModel {
+  return {
+    id,
+    name,
+    path: inspection.path,
+    engine: inspection.engine,
+    category: inspection.category,
+    totalBytes: inspection.totalBytes,
+    files: inspection.files,
+    missingFiles: inspection.missingFiles,
+    status: inspection.status,
+    loaded: false,
+    importedAt: new Date().toISOString(),
+    errors: inspection.errors,
+    warnings: inspection.warnings,
+  };
 }

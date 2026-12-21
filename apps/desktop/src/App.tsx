@@ -12,10 +12,11 @@ import { HistoryPage } from './pages/HistoryPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StatusPill } from './components/Primitives';
 import { readSettings, saveSettings } from './lib/settings';
-import { readStoredModels } from './lib/models';
+import { managedModelFromInspection, readManagedModels, saveManagedModels } from './lib/models';
+import { inspectModelDirectory, loadModel, transcribeModelAudio, unloadModel } from './lib/modelRuntime';
 import { setOriginalMix } from './lib/receiver';
 import { useReceiverHealth } from './lib/useReceiverHealth';
-import type { ModelManifest, PageId, StoredModel, UserSettings } from './lib/types';
+import type { ManagedModel, ModelInspection, ModelTranscription, PageId, UserSettings } from './lib/types';
 import './styles.css';
 
 const NAV_ITEMS: { id: PageId; label: string; icon: LucideIcon }[] = [
@@ -38,7 +39,7 @@ const PAGE_META: Record<PageId, { title: string; crumb: string }> = {
 export function App() {
   const [page, setPage] = useState<PageId>('overview');
   const [settings, setSettings] = useState<UserSettings>(() => readSettings());
-  const [models, setModels] = useState<StoredModel[]>(() => readStoredModels());
+  const [models, setModels] = useState<ManagedModel[]>(() => readManagedModels());
   const [notice, setNotice] = useState<string | null>(null);
   const { health, error, checking } = useReceiverHealth();
   const connected = health?.connected ?? false;
@@ -86,29 +87,79 @@ export function App() {
     }, 110);
   };
 
-  const addModel = (manifest: ModelManifest, manifestFile: string) => {
-    if (models.some((entry) => entry.manifest.id === manifest.id)) throw new Error('Un modèle avec cet identifiant est déjà importé.');
-    const next = [...models, { manifest, manifestFile, importedAt: new Date().toISOString() }];
+  const persistManagedModels = (next: ManagedModel[]) => {
     setModels(next);
+    try { saveManagedModels(next); }
+    catch { setNotice('Impossible d’enregistrer le chemin du modèle dans le stockage local.'); }
+  };
+
+  const importModel = async (path: string) => {
+    const existing = models.find((model) => model.path.toLocaleLowerCase() === path.toLocaleLowerCase());
+    if (existing) throw new Error('Ce dossier de modèle est déjà référencé dans la bibliothèque.');
+    const inspection = await inspectModelDirectory(path);
+    const name = path.split(/[\\\\/]/).filter(Boolean).at(-1) || 'Modèle local';
+    const model = managedModelFromInspection(crypto.randomUUID(), name, inspection);
+    persistManagedModels([...models, model]);
+    setNotice(`Dossier « ${name} » ajouté; son état reflète l’inspection réelle du moteur.`);
+  };
+
+  const verifyModel = async (model: ManagedModel) => {
+    persistManagedModels(models.map((entry) => entry.id === model.id ? { ...entry, status: entry.loaded ? 'loaded' : 'verifying' } : entry));
     try {
-      localStorage.setItem('voxora.models.v1', JSON.stringify(next));
-      setNotice(`Manifeste « ${manifest.name} » ajouté à la bibliothèque.`);
-    } catch {
-      setModels(models);
-      throw new Error('Stockage local insuffisant pour conserver ce manifeste.');
+      const inspection: ModelInspection = await inspectModelDirectory(model.path);
+      const next = models.map((entry) => entry.id === model.id ? {
+        ...entry,
+        engine: inspection.engine,
+        category: inspection.category,
+        totalBytes: inspection.totalBytes,
+        files: inspection.files,
+        missingFiles: inspection.missingFiles,
+        status: entry.loaded ? 'loaded' as const : inspection.status,
+        errors: inspection.errors,
+        warnings: inspection.warnings,
+      } : entry);
+      persistManagedModels(next);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Échec de la vérification du dossier.';
+      persistManagedModels(models.map((entry) => entry.id === model.id ? { ...entry, status: entry.loaded ? 'loaded' : 'incompatible', errors: [detail] } : entry));
+      throw error;
     }
   };
 
-  const removeModel = (id: string) => {
-    const next = models.filter((model) => model.manifest.id !== id);
-    setModels(next);
+  const loadManagedModel = async (model: ManagedModel) => {
+    persistManagedModels(models.map((entry) => entry.id === model.id ? { ...entry, status: 'loading' } : entry));
     try {
-      localStorage.setItem('voxora.models.v1', JSON.stringify(next));
-      setNotice('Manifeste supprimé de la bibliothèque locale.');
-    } catch {
-      setModels(models);
-      setNotice('Impossible de mettre à jour la bibliothèque locale.');
+      await loadModel(model.path);
+      persistManagedModels(models.map((entry) => entry.id === model.id ? { ...entry, status: 'loaded', loaded: true } : { ...entry, loaded: false, status: entry.status === 'loaded' ? 'ready_to_load' : entry.status }));
+      setNotice(`« ${model.name} » chargé par Faster-Whisper sur CPU (int8).`);
+    } catch (error) {
+      persistManagedModels(models.map((entry) => entry.id === model.id ? { ...entry, status: 'error_loading', loaded: false, errors: [error instanceof Error ? error.message : 'Erreur de chargement inconnue.'] } : entry));
+      throw error;
     }
+  };
+
+  const unloadManagedModel = async () => {
+    await unloadModel();
+    persistManagedModels(models.map((entry) => entry.loaded ? { ...entry, loaded: false, status: 'ready_to_load' } : entry));
+    setNotice('Modèle déchargé; le processus d’inférence a libéré sa référence au modèle.');
+  };
+
+  const runModelTranscription = async (audioPath: string): Promise<ModelTranscription> => {
+    try {
+      const result = await transcribeModelAudio(audioPath);
+      setNotice('Test réel d’inférence terminé.');
+      return result;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Erreur pendant la transcription.';
+      persistManagedModels(models.map((entry) => entry.loaded ? { ...entry, loaded: false, status: 'error_loading', errors: [detail] } : entry));
+      throw error;
+    }
+  };
+
+  const removeManagedModel = (model: ManagedModel) => {
+    if (model.loaded) return;
+    persistManagedModels(models.filter((entry) => entry.id !== model.id));
+    setNotice('Référence retirée de la bibliothèque; les fichiers source n’ont pas été modifiés.');
   };
 
   const renderPage = () => {
@@ -117,7 +168,7 @@ export function App() {
       case 'overview': return <DashboardPage {...shared} modelCount={models.length} onNavigate={setPage} />;
       case 'studio': return <StudioPage {...shared} />;
       case 'mixer': return <MixerPage {...shared} volume={settings.originalVolume} muted={settings.originalMuted} onMixChange={updateOriginalMix} />;
-      case 'models': return <ModelsPage models={models} onImport={addModel} onRemove={removeModel} />;
+      case 'models': return <ModelsPage models={models} onImport={importModel} onVerify={verifyModel} onLoad={loadManagedModel} onUnload={unloadManagedModel} onTranscribe={runModelTranscription} onRemove={removeManagedModel} />;
       case 'history': return <HistoryPage />;
       case 'settings': return <SettingsPage settings={settings} connected={connected} onChange={updateSettings} onMixChange={updateOriginalMix} />;
       default: return null;

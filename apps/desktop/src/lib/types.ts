@@ -30,6 +30,55 @@ export interface StoredModel {
   importedAt: string;
 }
 
+export type ModelStatus = 'imported' | 'verifying' | 'incomplete' | 'incompatible' | 'ready_to_load' | 'loading' | 'loaded' | 'error_loading';
+
+export interface ModelFileInfo {
+  path: string;
+  size: number;
+  readable: boolean;
+  error?: string;
+}
+
+export interface ModelInspection {
+  engine: string;
+  category: 'ASR' | 'Translation' | 'TTS' | 'VAD' | string;
+  path: string;
+  status: 'incomplete' | 'incompatible' | 'ready_to_load';
+  totalBytes: number;
+  files: ModelFileInfo[];
+  detectedFiles: string[];
+  missingFiles: string[];
+  errors: string[];
+  warnings: string[];
+  dependencies: Record<string, boolean>;
+}
+
+export interface ManagedModel {
+  id: string;
+  name: string;
+  path: string;
+  engine: string;
+  category: string;
+  totalBytes: number;
+  files: ModelFileInfo[];
+  missingFiles: string[];
+  status: ModelStatus;
+  loaded: boolean;
+  importedAt: string;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface ModelTranscription {
+  status: 'usable';
+  path: string;
+  language: string;
+  languageProbability: number;
+  duration: number;
+  segments: { start: number; end: number; text: string }[];
+  text: string;
+}
+
 export interface UserSettings {
   sourceLanguage: string;
   targetLanguage: string;

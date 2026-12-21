@@ -31,6 +31,9 @@
     "icon": ["icons/icon.png", "icons/icon.ico"],
     "targets": ["nsis", "msi"],
     "category": "Productivity",
+    "resources": {
+      "binaries/voxora-engine.exe": "voxora-engine.exe"
+    },
     "shortDescription": "Local live voice dubbing",
     "longDescription": "Local-first live transcription and voice dubbing workspace."
   }

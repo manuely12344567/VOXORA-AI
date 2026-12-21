@@ -30,6 +30,12 @@ jobs:
       - name: Build desktop frontend
         working-directory: apps/desktop
         run: npm run build
+      - name: Set up Python for local model-engine checks
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Test model directory inspection
+        run: python -m unittest discover -s model_engine -p 'test_*.py' -v
       - name: Install receiver dependencies
         working-directory: apps/audio-receiver-prototype
         run: npm ci
@@ -73,6 +79,15 @@ jobs:
       - name: Install frontend dependencies
         working-directory: apps/desktop
         run: npm ci
+      - name: Set up Python for bundling the CPU inference runtime
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: model_engine/requirements.txt
+      - name: Build bundled CPU Faster-Whisper runtime (no model weights)
+        shell: pwsh
+        run: ./model_engine/build_windows.ps1
       - name: Build Windows installers with Tauri
         working-directory: apps/desktop
         shell: pwsh

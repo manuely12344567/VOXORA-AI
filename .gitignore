@@ -12,3 +12,8 @@ node_modules/
 *.onnx
 *.gguf
 models/
+__pycache__/
+*.py[cod]
+model_engine/build/
+model_engine/dist/
+model_engine/*.spec
