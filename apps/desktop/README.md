@@ -16,7 +16,7 @@ Une validation de fichiers ne prouve pas qu’un modèle fonctionne : seul le ch
 
 ## Installation et développement
 
-Le bundle Windows produit par GitHub Actions embarque un exécutable moteur autonome construit avec PyInstaller et Faster-Whisper/CTranslate2. Aucun poids de modèle n’est inclus dans l’installateur. La compilation CI installe `model_engine/requirements.txt`, puis utilise `model_engine/build_windows.ps1`.
+Le bundle Windows produit par GitHub Actions embarque un exécutable moteur autonome construit avec PyInstaller et Faster-Whisper/CTranslate2. Aucun poids de modèle n’est inclus dans l’installateur. La compilation CI installe `model_engine/requirements.txt`, construit l’exécutable avec PyInstaller et exécute son autodiagnostic avant le bundle Tauri.
 
 Pour le développement local, démarrer le récepteur audio et Vite comme indiqué plus bas. Les commandes du moteur dans `tauri dev` lancent le worker Python depuis `model_engine/voxora_engine.py`. Pour autoriser le chargement réel local, installez les dépendances avec `python -m pip install -r model_engine/requirements.txt`; les poids et l’audio de test doivent être fournis séparément.
 

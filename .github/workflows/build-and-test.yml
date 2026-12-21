@@ -87,9 +87,28 @@ jobs:
           cache-dependency-path: model_engine/requirements.txt
       - name: Install CPU Faster-Whisper runtime build dependencies (no model weights)
         run: python -m pip install -r model_engine/requirements.txt
-      - name: Build bundled CPU Faster-Whisper runtime
+      - name: Build and smoke-test bundled CPU Faster-Whisper runtime
         shell: pwsh
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./model_engine/build_windows.ps1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $binaryDir = Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/src-tauri/binaries'
+          New-Item -ItemType Directory -Force -Path $binaryDir | Out-Null
+          $arguments = @(
+            '-m', 'PyInstaller', '--clean', '--noconfirm', '--onefile',
+            '--name', 'voxora-engine', '--distpath', $binaryDir,
+            '--workpath', (Join-Path $env:RUNNER_TEMP 'voxora-pyinstaller-work'),
+            '--specpath', (Join-Path $env:RUNNER_TEMP 'voxora-pyinstaller-spec'),
+            '--collect-all', 'faster_whisper', '--collect-all', 'ctranslate2',
+            '--collect-all', 'tokenizers', '--collect-all', 'av',
+            (Join-Path $env:GITHUB_WORKSPACE 'model_engine/voxora_engine.py')
+          )
+          python @arguments
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE." }
+          $engineExe = Join-Path $binaryDir 'voxora-engine.exe'
+          if (-not (Test-Path $engineExe)) { throw 'PyInstaller did not produce voxora-engine.exe.' }
+          & $engineExe --doctor
+          if ($LASTEXITCODE -ne 0) { throw "Bundled Faster-Whisper runtime doctor failed with exit code $LASTEXITCODE." }
       - name: Build Windows installers with Tauri
         working-directory: apps/desktop
         shell: pwsh
