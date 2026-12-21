@@ -13,10 +13,10 @@ import { SettingsPage } from './pages/SettingsPage';
 import { StatusPill } from './components/Primitives';
 import { readSettings, saveSettings } from './lib/settings';
 import { managedModelFromInspection, readManagedModels, saveManagedModels } from './lib/models';
-import { inspectModelDirectory, loadModel, transcribeModelAudio, unloadModel } from './lib/modelRuntime';
+import { inspectModelDirectory, loadModel, synthesizeModelSpeech, transcribeModelAudio, unloadModel } from './lib/modelRuntime';
 import { setOriginalMix } from './lib/receiver';
 import { useReceiverHealth } from './lib/useReceiverHealth';
-import type { ManagedModel, ModelInspection, ModelTranscription, PageId, UserSettings } from './lib/types';
+import type { ManagedModel, ModelInspection, ModelSpeechSynthesis, ModelTranscription, PageId, UserSettings } from './lib/types';
 import './styles.css';
 
 const NAV_ITEMS: { id: PageId; label: string; icon: LucideIcon }[] = [
@@ -131,7 +131,9 @@ export function App() {
     try {
       await loadModel(model.path);
       persistManagedModels(models.map((entry) => entry.id === model.id ? { ...entry, status: 'loaded', loaded: true } : { ...entry, loaded: false, status: entry.status === 'loaded' ? 'ready_to_load' : entry.status }));
-      setNotice(`« ${model.name} » chargé par Faster-Whisper sur CPU (int8).`);
+      setNotice(model.engine === 'piper'
+        ? `« ${model.name} » chargé par Piper / ONNX Runtime sur CPU.`
+        : `« ${model.name} » chargé par Faster-Whisper sur CPU (int8).`);
     } catch (error) {
       persistManagedModels(models.map((entry) => entry.id === model.id ? { ...entry, status: 'error_loading', loaded: false, errors: [error instanceof Error ? error.message : 'Erreur de chargement inconnue.'] } : entry));
       throw error;
@@ -156,6 +158,18 @@ export function App() {
     }
   };
 
+  const runModelSynthesis = async (text: string): Promise<ModelSpeechSynthesis> => {
+    try {
+      const result = await synthesizeModelSpeech(text);
+      setNotice('Synthèse Piper terminée; le lecteur audio est prêt ci-dessous.');
+      return result;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Erreur pendant la synthèse vocale.';
+      persistManagedModels(models.map((entry) => entry.loaded ? { ...entry, loaded: false, status: 'error_loading', errors: [detail] } : entry));
+      throw error;
+    }
+  };
+
   const removeManagedModel = (model: ManagedModel) => {
     if (model.loaded) return;
     persistManagedModels(models.filter((entry) => entry.id !== model.id));
@@ -168,7 +182,7 @@ export function App() {
       case 'overview': return <DashboardPage {...shared} modelCount={models.length} onNavigate={setPage} />;
       case 'studio': return <StudioPage {...shared} />;
       case 'mixer': return <MixerPage {...shared} volume={settings.originalVolume} muted={settings.originalMuted} onMixChange={updateOriginalMix} />;
-      case 'models': return <ModelsPage models={models} onImport={importModel} onVerify={verifyModel} onLoad={loadManagedModel} onUnload={unloadManagedModel} onTranscribe={runModelTranscription} onRemove={removeManagedModel} />;
+      case 'models': return <ModelsPage models={models} onImport={importModel} onVerify={verifyModel} onLoad={loadManagedModel} onUnload={unloadManagedModel} onTranscribe={runModelTranscription} onSynthesize={runModelSynthesis} onRemove={removeManagedModel} />;
       case 'history': return <HistoryPage />;
       case 'settings': return <SettingsPage settings={settings} connected={connected} onChange={updateSettings} onMixChange={updateOriginalMix} />;
       default: return null;

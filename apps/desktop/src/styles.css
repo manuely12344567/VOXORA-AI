@@ -415,3 +415,12 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
   .model-state-pill { margin-left: 48px; }
   .managed-model-meta { display: grid; }
 }
+.import-message.info { border-color: #dce8ef; color: #4f7184; background: #f2f8fb; }
+.piper-test-form { display: grid; gap: 8px; margin-top: 13px; padding: 12px; border: 1px solid #e3edf2; border-radius: 8px; background: #f8fbfc; }
+.piper-test-form label { color: #425a6e; font-size: 9px; font-weight: 700; }
+.piper-test-form textarea { width: 100%; min-height: 65px; resize: vertical; padding: 9px 10px; border: 1px solid #dfe8ee; border-radius: 7px; color: #344d61; background: #fff; font-size: 10px; line-height: 1.55; }
+.piper-test-form > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.piper-test-form small, .speech-test-result small { color: #8292a0; font-size: 8px; line-height: 1.5; }
+.speech-test-result { display: grid; gap: 10px; padding: 12px; border: 1px solid #e5edf2; border-radius: 8px; background: #f9fbfc; }
+.speech-test-result p { margin: 0; color: #425a6e; font-size: 10px; line-height: 1.6; white-space: pre-wrap; }
+.speech-test-result audio { width: 100%; height: 38px; }

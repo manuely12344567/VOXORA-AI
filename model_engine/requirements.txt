@@ -1,3 +1,4 @@
-# CPU-only Faster-Whisper runtime, bundled separately from model weights.
+# CPU-only ASR/TTS runtimes bundled separately from model weights.
 faster-whisper==1.2.1
+piper-tts==1.9.2
 pyinstaller==6.16.0

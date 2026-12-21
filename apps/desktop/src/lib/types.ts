@@ -51,6 +51,18 @@ export interface ModelInspection {
   errors: string[];
   warnings: string[];
   dependencies: Record<string, boolean>;
+  modelFile?: string | null;
+  configFile?: string | null;
+}
+
+export interface ModelSpeechSynthesis {
+  status: 'usable';
+  engine: string;
+  text: string;
+  sampleRate: number;
+  channels: number;
+  duration: number;
+  wavBase64: string;
 }
 
 export interface ManagedModel {

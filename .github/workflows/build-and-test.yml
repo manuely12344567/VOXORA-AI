@@ -85,9 +85,9 @@ jobs:
           python-version: '3.11'
           cache: pip
           cache-dependency-path: model_engine/requirements.txt
-      - name: Install CPU Faster-Whisper runtime build dependencies (no model weights)
+      - name: Install CPU ASR/TTS runtime build dependencies (no model weights)
         run: python -m pip install -r model_engine/requirements.txt
-      - name: Build and smoke-test bundled CPU Faster-Whisper runtime
+      - name: Build and smoke-test bundled CPU ASR/TTS runtime
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -101,6 +101,7 @@ jobs:
             '--specpath', (Join-Path $env:RUNNER_TEMP 'voxora-pyinstaller-spec'),
             '--collect-all', 'faster_whisper', '--collect-all', 'ctranslate2',
             '--collect-all', 'tokenizers', '--collect-all', 'av',
+            '--collect-all', 'piper_tts', '--collect-all', 'onnxruntime',
             (Join-Path $env:GITHUB_WORKSPACE 'model_engine/voxora_engine.py')
           )
           python @arguments

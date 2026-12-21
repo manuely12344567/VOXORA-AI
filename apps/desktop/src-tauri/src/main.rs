@@ -139,6 +139,23 @@ async fn transcribe_model_audio(app: AppHandle, service: State<'_, ModelService>
 }
 
 #[tauri::command]
+async fn synthesize_model_speech(app: AppHandle, service: State<'_, ModelService>, text: String) -> Result<Value, String> {
+    if text.trim().is_empty() {
+        return Err("Saisissez un texte à synthétiser.".into());
+    }
+    if text.chars().count() > 1000 {
+        return Err("Le texte de test est limité à 1000 caractères.".into());
+    }
+    let result = service.with_worker(&app, |worker| worker.request(json!({
+        "command": "synthesize", "text": text
+    })));
+    if result.is_err() {
+        if let Ok(mut slot) = service.worker.lock() { slot.take(); }
+    }
+    result
+}
+
+#[tauri::command]
 async fn unload_model(service: State<'_, ModelService>) -> Result<Value, String> {
     let mut slot = service.worker.lock().map_err(|_| "Verrou du gestionnaire de modèles indisponible.".to_string())?;
     if let Some(mut worker) = slot.take() {
@@ -193,6 +210,7 @@ pub fn run() {
             inspect_model_directory,
             load_model,
             transcribe_model_audio,
+            synthesize_model_speech,
             unload_model
         ])
         .run(tauri::generate_context!())
