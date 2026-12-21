@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
 
 function Invoke-CheckedProcess {
   param([string]$Executable, [string[]]$Arguments, [string]$Context)
