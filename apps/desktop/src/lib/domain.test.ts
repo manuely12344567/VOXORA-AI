@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, readSettings } from './settings';
-import { managedModelFromInspection, parseModelManifest, readManagedModels, readStoredModels } from './models';
+import { adapterHintForVerification, managedModelFromInspection, parseModelManifest, readManagedModels, readStoredModels } from './models';
 
 const memory = (value: string | null) => ({ getItem: () => value });
 const manifest = {
@@ -40,6 +40,12 @@ describe('bibliothèque de manifestes historiques', () => {
 });
 
 describe('gestion des dossiers locaux', () => {
+  it('vérifie un modèle connu avec son propre moteur et réserve le choix manuel aux inconnus', () => {
+    expect(adapterHintForVerification({ engine: 'faster-whisper' }, 'piper-onnxruntime')).toBe('faster-whisper');
+    expect(adapterHintForVerification({ engine: 'unknown' }, 'piper-onnxruntime')).toBe('piper-onnxruntime');
+    expect(adapterHintForVerification({ engine: 'unknown' }, 'auto')).toBeUndefined();
+  });
+
   const inspection = {
     engine: 'faster-whisper', category: 'ASR', path: 'D:/models/base.en', status: 'ready_to_load' as const,
     totalBytes: 1024, files: [{ path: 'model.bin', size: 1024, readable: true }], detectedFiles: ['model.bin'],

@@ -13,6 +13,7 @@ import io
 import json
 import os
 import sys
+import traceback
 import wave
 from pathlib import Path
 from typing import Any
@@ -361,6 +362,7 @@ def serve() -> int:
             detail = str(exc)
             if isinstance(exc, MemoryError) or any(token in detail.lower() for token in ("out of memory", "not enough memory", "cannot allocate memory", "defaultcpuallocator")):
                 detail = f"Mémoire insuffisante : {detail}. Fermez des applications ou utilisez un modèle plus léger."
+            traceback.print_exc(file=sys.stderr)
             print(json.dumps({"ok": False, "error": detail, "type": type(exc).__name__}, ensure_ascii=False), flush=True)
     runtime.unload()
     return 0

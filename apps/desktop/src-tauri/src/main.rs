@@ -1,15 +1,81 @@
 use serde_json::{json, Value};
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{atomic::{AtomicU64, Ordering}, Mutex, OnceLock};
+use std::thread::JoinHandle;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, State};
+
+const DIAGNOSTIC_MAX_BYTES: u64 = 2 * 1024 * 1024;
+const DIAGNOSTIC_MAX_LINES: usize = 300;
+static DIAGNOSTIC_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static REQUEST_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+
+fn diagnostic_path() -> PathBuf {
+    std::env::temp_dir().join("VOXORA-AI").join("model-manager.jsonl")
+}
+
+fn append_diagnostic(event: &str, details: Value) {
+    let lock = DIAGNOSTIC_LOCK.get_or_init(|| Mutex::new(()));
+    let Ok(_guard) = lock.lock() else { return; };
+    let path = diagnostic_path();
+    let Some(parent) = path.parent() else { return; };
+    if fs::create_dir_all(parent).is_err() { return; }
+    if fs::metadata(&path).map(|meta| meta.len() > DIAGNOSTIC_MAX_BYTES).unwrap_or(false) {
+        let _ = fs::write(&path, b"");
+    }
+    let timestamp_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|duration| duration.as_millis()).unwrap_or_default();
+    let record = json!({ "timestampUnixMs": timestamp_ms, "event": event, "details": details });
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{record}");
+    }
+}
+
+fn request_details(request: &Value) -> Value {
+    let command = request.get("command").and_then(Value::as_str).unwrap_or("unknown");
+    let mut details = json!({ "command": command });
+    for key in ["path", "audioPath", "adapterHint", "categoryHint", "language", "task"] {
+        if let Some(value) = request.get(key) { details[key] = value.clone(); }
+    }
+    if let Some(text) = request.get("text").and_then(Value::as_str) {
+        details["inputTextLength"] = json!(text.chars().count());
+        // Do not record user text or audio contents in the temporary journal.
+    }
+    details
+}
+
+fn response_details(command: &str, result: &Value) -> Value {
+    match command {
+        "inspect" => json!({
+            "engine": result.get("engine"), "architecture": result.get("architecture"),
+            "category": result.get("category"), "status": result.get("status"),
+            "totalBytes": result.get("totalBytes"), "fileCount": result.get("files").and_then(Value::as_array).map(Vec::len),
+            "missingFiles": result.get("missingFiles"), "errors": result.get("errors"),
+            "warnings": result.get("warnings"), "dependencies": result.get("dependencies"),
+            "files": result.get("files").and_then(Value::as_array).map(|files| files.iter().map(|file| json!({
+                "path": file.get("path"), "size": file.get("size"), "readable": file.get("readable"), "error": file.get("error")
+            })).collect::<Vec<_>>())
+        }),
+        "transcribe" => json!({ "status": result.get("status"), "language": result.get("language"),
+            "duration": result.get("duration"), "segmentCount": result.get("segments").and_then(Value::as_array).map(Vec::len),
+            "textLength": result.get("text").and_then(Value::as_str).map(str::len) }),
+        "translate" => json!({ "status": result.get("status"), "engine": result.get("engine"),
+            "sourceLength": result.get("sourceText").and_then(Value::as_str).map(str::len),
+            "translatedLength": result.get("translatedText").and_then(Value::as_str).map(str::len) }),
+        "synthesize" => json!({ "status": result.get("status"), "engine": result.get("engine"),
+            "sampleRate": result.get("sampleRate"), "duration": result.get("duration"),
+            "wavBase64Length": result.get("wavBase64").and_then(Value::as_str).map(str::len) }),
+        _ => json!({ "status": result.get("status"), "engine": result.get("engine"), "path": result.get("path") }),
+    }
+}
 
 struct PythonWorker {
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
+    stderr_thread: Option<JoinHandle<()>>,
 }
 
 impl PythonWorker {
@@ -35,31 +101,62 @@ impl PythonWorker {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
-            .map_err(|error| format!("Impossible de démarrer le moteur local Python : {error}. Vérifiez l’installation du runtime VOXORA.") )?;
+            .map_err(|error| {
+                append_diagnostic("worker_start_failed", json!({ "error": error.to_string() }));
+                format!("Impossible de démarrer le moteur local Python : {error}. Vérifiez l’installation du runtime VOXORA.")
+            })?;
         let input = child.stdin.take().ok_or("Impossible d’ouvrir le canal d’entrée du moteur.")?;
         let stdout = child.stdout.take().ok_or("Impossible d’ouvrir le canal de sortie du moteur.")?;
-        Ok(Self { child, input, output: BufReader::new(stdout) })
+        let stderr_thread = child.stderr.take().map(|stderr| std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines() {
+                match line {
+                    Ok(text) => append_diagnostic("python_stderr", json!({ "line": text })),
+                    Err(error) => {
+                        append_diagnostic("python_stderr_read_failed", json!({ "error": error.to_string() }));
+                        break;
+                    }
+                }
+            }
+        }));
+        append_diagnostic("worker_started", json!({ "pid": child.id() }));
+        Ok(Self { child, input, output: BufReader::new(stdout), stderr_thread })
     }
 
     fn request(&mut self, request: Value) -> Result<Value, String> {
-        if let Some(status) = self.child.try_wait().map_err(|error| error.to_string())? {
-            return Err(format!("Le processus moteur s’est arrêté (code {status})."));
+        let request_id = REQUEST_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let started_at = Instant::now();
+        let command = request.get("command").and_then(Value::as_str).unwrap_or("unknown").to_string();
+        append_diagnostic("worker_request_started", json!({ "requestId": request_id, "request": request_details(&request) }));
+        let outcome = (|| -> Result<Value, String> {
+            if let Some(status) = self.child.try_wait().map_err(|error| error.to_string())? {
+                return Err(format!("Le processus moteur s’est arrêté (code {status})."));
+            }
+            serde_json::to_writer(&mut self.input, &request).map_err(|error| format!("Sérialisation de requête impossible : {error}"))?;
+            self.input.write_all(b"\n").map_err(|error| format!("Échec d’envoi au moteur : {error}"))?;
+            self.input.flush().map_err(|error| format!("Échec d’envoi au moteur : {error}"))?;
+            let mut line = String::new();
+            self.output.read_line(&mut line).map_err(|error| format!("Échec de lecture du moteur : {error}"))?;
+            if line.is_empty() { return Err("Le moteur local a fermé son canal de réponse.".into()); }
+            let response: Value = serde_json::from_str(&line).map_err(|error| format!("Réponse JSON invalide du moteur : {error}; longueur reçue : {} caractères.", line.chars().count()))?;
+            if response.get("ok").and_then(Value::as_bool) == Some(false) {
+                let error = response.get("error").and_then(Value::as_str).unwrap_or("Erreur du moteur IA.").to_string();
+                return Err(format!("{} (type: {}, requestId: {})", error,
+                    response.get("type").and_then(Value::as_str).unwrap_or("unknown"), request_id));
+            }
+            Ok(response.get("result").cloned().unwrap_or(response))
+        })();
+        match outcome {
+            Ok(result) => {
+                append_diagnostic("worker_request_completed", json!({ "requestId": request_id, "command": command, "durationMs": started_at.elapsed().as_millis(), "result": response_details(&command, &result) }));
+                Ok(result)
+            }
+            Err(error) => {
+                append_diagnostic("worker_request_failed", json!({ "requestId": request_id, "command": command, "durationMs": started_at.elapsed().as_millis(), "error": error }));
+                Err(error)
+            }
         }
-        serde_json::to_writer(&mut self.input, &request).map_err(|error| error.to_string())?;
-        self.input.write_all(b"\n").map_err(|error| format!("Échec d’envoi au moteur : {error}"))?;
-        self.input.flush().map_err(|error| error.to_string())?;
-        let mut line = String::new();
-        self.output.read_line(&mut line).map_err(|error| format!("Échec de lecture du moteur : {error}"))?;
-        if line.is_empty() {
-            return Err("Le moteur local a fermé son canal de réponse.".into());
-        }
-        let response: Value = serde_json::from_str(&line).map_err(|error| format!("Réponse invalide du moteur : {error}"))?;
-        if response.get("ok").and_then(Value::as_bool) == Some(false) {
-            return Err(response.get("error").and_then(Value::as_str).unwrap_or("Erreur du moteur IA.").to_string());
-        }
-        Ok(response.get("result").cloned().unwrap_or(response))
     }
 }
 
@@ -70,6 +167,8 @@ impl Drop for PythonWorker {
         let _ = self.input.flush();
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if let Some(handle) = self.stderr_thread.take() { let _ = handle.join(); }
+        append_diagnostic("worker_stopped", json!({}));
     }
 }
 
@@ -106,6 +205,7 @@ fn packaged_engine_path(app: &AppHandle) -> Option<PathBuf> {
 fn validate_path(path: &str) -> Result<&Path, String> {
     let value = Path::new(path);
     if path.trim().is_empty() || !value.is_absolute() {
+        append_diagnostic("path_validation_failed", json!({ "path": path, "error": "Le chemin doit être absolu et non vide." }));
         return Err("Le chemin du modèle doit être absolu et non vide.".into());
     }
     Ok(value)
@@ -138,6 +238,7 @@ fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
 
 #[tauri::command]
 async fn copy_model_to_library(app: AppHandle, path: String, category: String, name: String) -> Result<String, String> {
+    append_diagnostic("model_copy_requested", json!({ "sourcePath": path, "category": category, "name": name }));
     let source = validate_path(&path)?.to_path_buf();
     let source_metadata = fs::symlink_metadata(&source).map_err(|error| format!("Dossier source indisponible : {error}"))?;
     if !source_metadata.is_dir() || source_metadata.file_type().is_symlink() { return Err("Le dossier source doit être un dossier réel, non un lien symbolique.".into()); }
@@ -164,12 +265,54 @@ async fn copy_model_to_library(app: AppHandle, path: String, category: String, n
         suffix += 1;
     }
     match copy_tree(&source, &target) {
-        Ok(()) => Ok(target.to_string_lossy().into_owned()),
+        Ok(()) => {
+            append_diagnostic("model_copy_completed", json!({ "targetPath": target, "category": category, "name": name }));
+            Ok(target.to_string_lossy().into_owned())
+        }
         Err(error) => {
             let _ = fs::remove_dir_all(&target);
+            append_diagnostic("model_copy_failed", json!({ "sourcePath": source, "targetPath": target, "error": error }));
             Err(error)
         }
     }
+}
+
+#[tauri::command]
+async fn read_model_diagnostics() -> Result<Value, String> {
+    let lock = DIAGNOSTIC_LOCK.get_or_init(|| Mutex::new(()));
+    let _guard = lock.lock().map_err(|_| "Verrou du journal temporaire indisponible.".to_string())?;
+    let path = diagnostic_path();
+    let content = match fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("Impossible de lire le journal temporaire : {error}")),
+    };
+    let mut lines: Vec<&str> = content.lines().rev().take(DIAGNOSTIC_MAX_LINES).collect();
+    lines.reverse();
+    Ok(json!({ "path": path.to_string_lossy(), "entries": lines.join("\n"), "lineCount": lines.len(), "temporary": true }))
+}
+
+#[tauri::command]
+async fn record_model_diagnostic(source: String, message: String) -> Result<(), String> {
+    if source.len() > 80 || message.len() > 4000 {
+        return Err("L’entrée de diagnostic dépasse la limite autorisée.".into());
+    }
+    append_diagnostic("frontend_error", json!({ "source": source, "message": message }));
+    Ok(())
+}
+
+#[tauri::command]
+async fn clear_model_diagnostics() -> Result<Value, String> {
+    let path = diagnostic_path();
+    {
+        let lock = DIAGNOSTIC_LOCK.get_or_init(|| Mutex::new(()));
+        let _guard = lock.lock().map_err(|_| "Verrou du journal temporaire indisponible.".to_string())?;
+        let parent = path.parent().ok_or("Répertoire temporaire du journal invalide.")?;
+        fs::create_dir_all(parent).map_err(|error| format!("Impossible de créer le répertoire du journal : {error}"))?;
+        fs::write(&path, b"").map_err(|error| format!("Impossible d’effacer le journal temporaire : {error}"))?;
+    }
+    append_diagnostic("journal_cleared", json!({}));
+    Ok(json!({ "path": path.to_string_lossy(), "cleared": true, "temporary": true }))
 }
 
 #[tauri::command]
@@ -285,6 +428,7 @@ async fn set_original_mix(original_volume: f32, original_muted: bool) -> Result<
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    append_diagnostic("app_session_started", json!({ "pid": std::process::id() }));
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(ModelService::default())
@@ -293,6 +437,9 @@ pub fn run() {
             set_original_mix,
             inspect_model_directory,
             model_memory_status,
+            read_model_diagnostics,
+            record_model_diagnostic,
+            clear_model_diagnostics,
             copy_model_to_library,
             load_model,
             transcribe_model_audio,

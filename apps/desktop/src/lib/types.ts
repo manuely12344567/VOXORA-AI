@@ -94,6 +94,13 @@ export interface ModelMemorySnapshot {
   availableBytes: number;
 }
 
+export interface ModelDiagnosticJournal {
+  path: string;
+  entries: string;
+  lineCount: number;
+  temporary: boolean;
+}
+
 export interface ModelTranslation {
   status: 'usable';
   engine: string;

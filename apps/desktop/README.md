@@ -23,6 +23,12 @@ Le bundle Windows inclut les runtimes CPU Faster-Whisper, Piper/ONNX Runtime et 
 
 Le manifeste comprend identifiant stable du dossier, nom, catégorie, architecture, moteur, version et licence si présents, chemin, liste des fichiers, rôles/extensions, taille, empreinte SHA-256, fichiers requis/facultatifs, doublons et états de validation/chargement. Les répertoires externes restent gérés comme des références, sauf si l’utilisateur choisit explicitement la copie.
 
+## Journal temporaire de diagnostic
+
+La bibliothèque propose **Afficher le journal temporaire**, **Actualiser**, **Copier** et **Effacer**. Le moteur écrit les requêtes, résultats d’inspection, composants manquants, dépendances, erreurs et traceback Python dans un fichier JSONL sous le dossier temporaire du système (`VOXORA-AI/model-manager.jsonl`). La taille est limitée à environ 2 Mio; les 300 derniers événements sont affichés. Les commandes de traduction/synthèse n’enregistrent pas le texte ni les octets audio; le journal peut contenir les chemins locaux sélectionnés, les noms de fichiers, versions et messages d’erreur. Vérifie le contenu avant de le partager.
+
+Le journal sert à capturer des expériences reproductibles : commencer par effacer les anciens événements, lancer une seule importation ou vérification en échec, actualiser le journal, puis copier les événements `worker_request_started/completed/failed` et `python_stderr`. Les modèles source ne sont ni modifiés ni copiés automatiquement.
+
 ## Vérification
 
 - `cd apps/desktop && npm test && npm run build` — tests front-end et compilation Vite/TypeScript.

@@ -72,6 +72,11 @@ export function saveManagedModels(models: ManagedModel[], storage: Pick<Storage,
   storage.setItem(MANAGED_MODELS_KEY, JSON.stringify(models));
 }
 
+export function adapterHintForVerification(model: Pick<ManagedModel, 'engine'>, selectedAdapter: string): string | undefined {
+  if (model.engine !== 'unknown') return model.engine;
+  return selectedAdapter === 'auto' ? undefined : selectedAdapter;
+}
+
 export function managedModelFromInspection(id: string, name: string, inspection: ModelInspection): ManagedModel {
   return {
     id,

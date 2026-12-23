@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
-  AlertTriangle, Boxes, CheckCircle2, ChevronDown, Cpu, FileCheck2, FolderOpen,
+  AlertTriangle, Boxes, CheckCircle2, ChevronDown, ClipboardCopy, Cpu, FileCheck2, FileText, FolderOpen,
   HardDrive, Languages, LoaderCircle, MapPin, Mic2, Play, Power, RefreshCw, ShieldAlert,
   Trash2, Unplug, Volume2,
 } from 'lucide-react';
 import { EmptyState, PageHeading, SectionCard } from '../components/Primitives';
-import { getModelMemoryStatus } from '../lib/modelRuntime';
-import type { ManagedModel, ModelMemorySnapshot, ModelSpeechSynthesis, ModelTranscription, ModelTranslation } from '../lib/types';
+import { clearModelDiagnostics, getModelMemoryStatus, readModelDiagnostics, recordModelDiagnostic } from '../lib/modelRuntime';
+import { adapterHintForVerification } from '../lib/models';
+import type { ManagedModel, ModelDiagnosticJournal, ModelMemorySnapshot, ModelSpeechSynthesis, ModelTranscription, ModelTranslation } from '../lib/types';
 
 const STATUS_LABEL: Record<ManagedModel['status'], string> = {
   imported: 'Importé', verifying: 'Vérification en cours', incomplete: 'Incomplet', incompatible: 'Incompatible',
@@ -55,6 +56,9 @@ export function ModelsPage({
   const [adapterChoice, setAdapterChoice] = useState('auto');
   const [importMode, setImportMode] = useState<'reference' | 'copy'>('reference');
   const [memory, setMemory] = useState<ModelMemorySnapshot | null>(null);
+  const [journalVisible, setJournalVisible] = useState(false);
+  const [journal, setJournal] = useState<ModelDiagnosticJournal | null>(null);
+  const [journalBusy, setJournalBusy] = useState(false);
   const [speechAudio, setSpeechAudio] = useState<{ url: string; result: ModelSpeechSynthesis; modelId: string } | null>(null);
   const desktop = isTauri();
   const loadedModel = models.find((model) => model.loaded);
@@ -73,11 +77,47 @@ export function ModelsPage({
     return () => { alive = false; window.clearInterval(timer); };
   }, [desktop]);
 
+  const refreshJournal = async () => {
+    setJournalBusy(true);
+    try { setJournal(await readModelDiagnostics()); }
+    catch (error) { setMessage({ kind: 'error', text: error instanceof Error ? error.message : 'Impossible de lire le journal temporaire.' }); }
+    finally { setJournalBusy(false); }
+  };
+
+  const toggleJournal = async () => {
+    const show = !journalVisible;
+    setJournalVisible(show);
+    if (show) await refreshJournal();
+  };
+
+  const copyJournal = async () => {
+    if (!journal) return;
+    try {
+      await navigator.clipboard.writeText(`Journal temporaire VOXORA AI\n${journal.path}\n\n${journal.entries}`);
+      setMessage({ kind: 'success', text: 'Le journal a été copié dans le presse-papiers. Vérifie son contenu avant de le partager.' });
+    } catch {
+      setMessage({ kind: 'error', text: 'Impossible de copier le journal. Sélectionne son texte manuellement.' });
+    }
+  };
+
+  const clearJournal = async () => {
+    if (!window.confirm('Effacer les événements du journal temporaire ? Cette action ne supprime aucun modèle.')) return;
+    setJournalBusy(true);
+    try { await clearModelDiagnostics(); await refreshJournal(); }
+    catch (error) { setMessage({ kind: 'error', text: error instanceof Error ? error.message : 'Impossible d’effacer le journal temporaire.' }); }
+    finally { setJournalBusy(false); }
+  };
+
   const run = async (label: string, action: () => Promise<void>) => {
     setBusy(label);
     setMessage(null);
     try { await action(); }
-    catch (error) { setMessage({ kind: 'error', text: error instanceof Error ? error.message : 'Opération impossible.' }); }
+    catch (error) {
+      const detail = error instanceof Error ? error.message : 'Opération impossible.';
+      void recordModelDiagnostic(label, detail).catch(() => undefined);
+      setMessage({ kind: 'error', text: detail });
+      if (journalVisible) void refreshJournal();
+    }
     finally { setBusy(null); }
   };
 
@@ -90,7 +130,9 @@ export function ModelsPage({
       const selected = await open({ directory: true, multiple: false, title: 'Choisir le dossier complet du modèle local' });
       if (typeof selected === 'string') await run('import', () => onImport(selected, adapterChoice === 'auto' ? undefined : adapterChoice, importMode, importGroup === 'auto' ? undefined : importGroup));
     } catch (error) {
-      setMessage({ kind: 'error', text: error instanceof Error ? error.message : 'Impossible de sélectionner ce dossier.' });
+      const detail = error instanceof Error ? error.message : 'Impossible de sélectionner ce dossier.';
+      void recordModelDiagnostic('model_folder_dialog', detail).catch(() => undefined);
+      setMessage({ kind: 'error', text: detail });
     }
   };
 
@@ -158,6 +200,20 @@ export function ModelsPage({
       <small>Le choix d’un moteur impose ses règles; un dossier non reconnu reste incompatible. {memory ? `RAM disponible ${formatBytes(memory.availableBytes)} / ${formatBytes(memory.totalBytes)}.` : ''}</small>
     </div>
 
+    <div className="model-journal-tools">
+      <button className="button button-outline button-small" onClick={() => void toggleJournal()} disabled={!desktop || journalBusy}><FileText size={14} />{journalVisible ? 'Masquer le journal temporaire' : 'Afficher le journal temporaire'}</button>
+      {journalVisible ? <>
+        <button className="button button-outline button-small" onClick={() => void refreshJournal()} disabled={journalBusy}><RefreshCw className={journalBusy ? 'spin' : ''} size={14} />Actualiser</button>
+        <button className="button button-outline button-small" onClick={() => void copyJournal()} disabled={!journal?.entries}><ClipboardCopy size={14} />Copier</button>
+        <button className="button button-danger button-small" onClick={() => void clearJournal()} disabled={journalBusy}><Trash2 size={14} />Effacer</button>
+      </> : null}
+    </div>
+    {journalVisible ? <section className="model-diagnostic-journal" aria-label="Journal temporaire de diagnostic">
+      <div><strong>Journal temporaire de diagnostic</strong><small>{journal?.lineCount || 0} événements · rotation à 2 Mio · aucun texte traduit/synthétisé ni audio n’est journalisé</small></div>
+      {journal?.path ? <code>{journal.path}</code> : null}
+      <pre>{journal?.entries || 'Aucun événement journalisé pour le moment.'}</pre>
+    </section> : null}
+
     {transcription ? <SectionCard title="Transcription du test audio" subtitle={`${transcription.language} · ${transcription.duration.toFixed(1).replace('.', ',')} s audio · confiance langue ${(transcription.languageProbability * 100).toFixed(0)} %`}>
       <div className="transcription-result"><strong>{transcription.text || 'Aucun texte détecté dans cet audio.'}</strong>{transcription.segments.map((segment, index) => <p key={`${segment.start}-${index}`}><time>{segment.start.toFixed(2)}–{segment.end.toFixed(2)} s</time>{segment.text}</p>)}</div>
     </SectionCard> : null}
@@ -205,7 +261,7 @@ export function ModelsPage({
               {active && tts ? <div className="piper-test-form"><label htmlFor={`piper-text-${model.id}`}>Texte de test en français</label><textarea id={`piper-text-${model.id}`} rows={3} maxLength={1000} value={speechText} onChange={(event) => setSpeechText(event.currentTarget.value)} placeholder="Écris une phrase courte à faire prononcer…"/><div><small>{speechText.length}/1000 caractères · sortie locale séparée</small><button className="button button-primary button-small" onClick={() => void synthesize(model.id)} disabled={!desktop || busy !== null || !speechText.trim()}>{busy === `synthesize:${model.id}` ? <LoaderCircle className="spin" size={14} /> : <Volume2 size={14} />}Générer et écouter</button></div></div> : null}
 
               <div className="managed-model-actions">
-                <button className="button button-outline button-small" onClick={() => void run(`verify:${model.id}`, () => onVerify(model, adapterChoice === 'auto' ? undefined : adapterChoice))} disabled={!desktop || busy !== null}>
+                <button className="button button-outline button-small" onClick={() => void run(`verify:${model.id}`, () => onVerify(model, adapterHintForVerification(model, adapterChoice)))} disabled={!desktop || busy !== null}>
                   {busy === `verify:${model.id}` ? <LoaderCircle className="spin" size={14} /> : <RefreshCw size={14} />}Vérifier
                 </button>
                 {active ? <>

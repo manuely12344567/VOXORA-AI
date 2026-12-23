@@ -1,8 +1,23 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { ModelInspection, ModelMemorySnapshot, ModelSpeechSynthesis, ModelTranscription, ModelTranslation } from './types';
+import type { ModelDiagnosticJournal, ModelInspection, ModelMemorySnapshot, ModelSpeechSynthesis, ModelTranscription, ModelTranslation } from './types';
 
 function assertDesktop(): void {
   if (!isTauri()) throw new Error('La gestion des dossiers et l’inférence nécessitent le shell VOXORA AI installé.');
+}
+
+export async function readModelDiagnostics(): Promise<ModelDiagnosticJournal> {
+  assertDesktop();
+  return invoke<ModelDiagnosticJournal>('read_model_diagnostics');
+}
+
+export async function clearModelDiagnostics(): Promise<void> {
+  assertDesktop();
+  await invoke('clear_model_diagnostics');
+}
+
+export async function recordModelDiagnostic(source: string, message: string): Promise<void> {
+  if (!isTauri()) return;
+  await invoke('record_model_diagnostic', { source, message: message.slice(0, 4000) });
 }
 
 export async function copyModelToLibrary(path: string, category: string, name: string): Promise<string> {
