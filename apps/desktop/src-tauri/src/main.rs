@@ -98,6 +98,8 @@ impl PythonWorker {
             command
         };
 
+        // Python's Windows console code page may differ from Rust's UTF-8 JSON protocol.
+        command.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

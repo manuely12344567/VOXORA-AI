@@ -31,6 +31,14 @@ except ImportError:  # PyInstaller frozen entrypoint
 MODEL_REGISTRY = ModelRegistry()
 
 
+def configure_utf8_stdio() -> None:
+    """Keep the worker's line-delimited JSON protocol UTF-8 on Windows and Linux."""
+    for stream, errors in ((sys.stdin, "strict"), (sys.stdout, "backslashreplace"), (sys.stderr, "backslashreplace")):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors=errors)
+
+
 def system_memory() -> dict[str, int] | None:
     """Return physical RAM totals without requiring a third-party monitor package."""
     try:
@@ -369,6 +377,7 @@ def serve() -> int:
 
 
 if __name__ == "__main__":
+    configure_utf8_stdio()
     if "--worker" in sys.argv:
         raise SystemExit(serve())
     if len(sys.argv) == 3 and sys.argv[1] == "--inspect":
