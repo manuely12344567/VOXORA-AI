@@ -48,6 +48,7 @@ fn request_details(request: &Value) -> Value {
 
 fn response_details(command: &str, result: &Value) -> Value {
     match command {
+        "memory" => json!({ "totalBytes": result.get("totalBytes"), "availableBytes": result.get("availableBytes"), "loadedModels": result.get("loadedModels") }),
         "inspect" => json!({
             "engine": result.get("engine"), "architecture": result.get("architecture"),
             "category": result.get("category"), "status": result.get("status"),
@@ -57,6 +58,18 @@ fn response_details(command: &str, result: &Value) -> Value {
             "files": result.get("files").and_then(Value::as_array).map(|files| files.iter().map(|file| json!({
                 "path": file.get("path"), "size": file.get("size"), "readable": file.get("readable"), "error": file.get("error")
             })).collect::<Vec<_>>())
+        }),
+        "load" => json!({
+            "status": result.get("status"), "engine": result.get("engine"), "path": result.get("path"),
+            "alreadyLoaded": result.get("alreadyLoaded"), "loadedModels": result.get("loadedModels"),
+            "memory": result.get("memory")
+        }),
+        "process_dubbing_file" => json!({
+            "status": result.get("status"), "timingsMs": result.get("timingsMs"),
+            "transcriptionLength": result.pointer("/transcription/text").and_then(Value::as_str).map(str::len),
+            "translatedLength": result.pointer("/translation/translatedText").and_then(Value::as_str).map(str::len),
+            "speechDuration": result.pointer("/speech/duration"),
+            "wavBase64Length": result.pointer("/speech/wavBase64").and_then(Value::as_str).map(str::len)
         }),
         "transcribe" => json!({ "status": result.get("status"), "language": result.get("language"),
             "duration": result.get("duration"), "segmentCount": result.get("segments").and_then(Value::as_array).map(Vec::len),
@@ -331,23 +344,15 @@ async fn inspect_model_directory(app: AppHandle, service: State<'_, ModelService
 #[tauri::command]
 async fn load_model(app: AppHandle, service: State<'_, ModelService>, path: String, adapter_hint: Option<String>) -> Result<Value, String> {
     validate_path(&path)?;
-    let result = service.with_worker(&app, |worker| worker.request(json!({ "command": "load", "path": path, "adapterHint": adapter_hint })));
-    if result.is_err() {
-        if let Ok(mut slot) = service.worker.lock() { slot.take(); }
-    }
-    result
+    service.with_worker(&app, |worker| worker.request(json!({ "command": "load", "path": path, "adapterHint": adapter_hint })))
 }
 
 #[tauri::command]
 async fn transcribe_model_audio(app: AppHandle, service: State<'_, ModelService>, audio_path: String, language: Option<String>) -> Result<Value, String> {
     validate_path(&audio_path)?;
-    let result = service.with_worker(&app, |worker| worker.request(json!({
+    service.with_worker(&app, |worker| worker.request(json!({
         "command": "transcribe", "audioPath": audio_path, "language": language, "task": "transcribe"
-    })));
-    if result.is_err() {
-        if let Ok(mut slot) = service.worker.lock() { slot.take(); }
-    }
-    result
+    })))
 }
 
 #[tauri::command]
@@ -358,13 +363,9 @@ async fn translate_model_text(app: AppHandle, service: State<'_, ModelService>, 
     if text.chars().count() > 1000 {
         return Err("Le texte de test est limité à 1000 caractères.".into());
     }
-    let result = service.with_worker(&app, |worker| worker.request(json!({
+    service.with_worker(&app, |worker| worker.request(json!({
         "command": "translate", "text": text
-    })));
-    if result.is_err() {
-        if let Ok(mut slot) = service.worker.lock() { slot.take(); }
-    }
-    result
+    })))
 }
 
 #[tauri::command]
@@ -375,27 +376,37 @@ async fn synthesize_model_speech(app: AppHandle, service: State<'_, ModelService
     if text.chars().count() > 1000 {
         return Err("Le texte de test est limité à 1000 caractères.".into());
     }
-    let result = service.with_worker(&app, |worker| worker.request(json!({
+    service.with_worker(&app, |worker| worker.request(json!({
         "command": "synthesize", "text": text
-    })));
-    if result.is_err() {
-        if let Ok(mut slot) = service.worker.lock() { slot.take(); }
-    }
-    result
+    })))
 }
 
 #[tauri::command]
-async fn unload_model(service: State<'_, ModelService>) -> Result<Value, String> {
-    let mut slot = service.worker.lock().map_err(|_| "Verrou du gestionnaire de modèles indisponible.".to_string())?;
-    if let Some(mut worker) = slot.take() {
-        // End the isolated process after releasing the model so its native allocations
-        // are returned to the OS instead of lingering in a long-lived Python heap.
-        let result = worker.request(json!({ "command": "unload" }));
-        drop(worker);
-        result
-    } else {
-        Ok(json!({ "status": "unloaded", "alreadyUnloaded": true }))
+async fn process_dubbing_file(app: AppHandle, service: State<'_, ModelService>, audio_path: String, language: Option<String>) -> Result<Value, String> {
+    let audio = validate_path(&audio_path)?;
+    let metadata = fs::metadata(audio).map_err(|error| format!("Fichier audio indisponible : {error}"))?;
+    if metadata.len() > 30 * 1024 * 1024 {
+        return Err("Pour ce premier test de chaîne, choisis un extrait audio de moins de 30 Mio.".into());
     }
+    service.with_worker(&app, |worker| worker.request(json!({
+        "command": "process_dubbing_file", "audioPath": audio_path, "language": language
+    })))
+}
+
+#[tauri::command]
+async fn unload_model(service: State<'_, ModelService>, path: Option<String>) -> Result<Value, String> {
+    if let Some(path) = path.as_deref() { validate_path(path)?; }
+    let mut slot = service.worker.lock().map_err(|_| "Verrou du gestionnaire de modèles indisponible.".to_string())?;
+    let Some(worker) = slot.as_mut() else {
+        return Ok(json!({ "status": "unloaded", "alreadyUnloaded": true, "loadedModels": [] }));
+    };
+    let unload_all = path.is_none();
+    let result = worker.request(json!({ "command": "unload", "path": path }));
+    if unload_all {
+        // Drop the isolated worker only for the explicit unload-all action.
+        slot.take();
+    }
+    result
 }
 
 #[tauri::command]
@@ -447,6 +458,7 @@ pub fn run() {
             transcribe_model_audio,
             translate_model_text,
             synthesize_model_speech,
+            process_dubbing_file,
             unload_model
         ])
         .run(tauri::generate_context!())

@@ -265,14 +265,34 @@ for _adapter_type in (FasterWhisperAdapter, TransformersAdapter, PiperAdapter):
 
 
 class ModelRuntime:
+    """Keep one independently managed model resident for each inference role.
+
+    Requests run on the single worker loop, so CPU inference is serialized even while
+    ASR, translation and TTS weights remain resident between segments.
+    """
     def __init__(self) -> None:
-        self.adapter: EngineAdapter | None = None
-        self.path: str | None = None
-        self.engine: str | None = None
+        self.adapters: dict[str, EngineAdapter] = {}
+        self.paths: dict[str, str] = {}
+
+    @property
+    def adapter(self):
+        return next(iter(self.adapters.values()), None)
+
+    @property
+    def path(self):
+        return next(iter(self.paths.values()), None)
+
+    @property
+    def engine(self):
+        return next(iter(self.adapters.keys()), None)
 
     @property
     def model(self):
-        return getattr(self.adapter, "model", getattr(self.adapter, "voice", None))
+        adapter = self.adapter
+        return getattr(adapter, "model", getattr(adapter, "voice", None)) if adapter else None
+
+    def loaded_models(self) -> list[dict[str, str]]:
+        return [{"engine": engine, "path": path} for engine, path in self.paths.items()]
 
     def load(self, model_path: str, adapter_hint: str | None = None) -> dict[str, Any]:
         inspected = inspect_model(model_path, adapter_hint)
@@ -280,20 +300,23 @@ class ModelRuntime:
             details = inspected["errors"] + inspected["missingFiles"] + inspected["warnings"]
             raise RuntimeError("Modèle non prêt : " + "; ".join(details))
         resolved = inspected["path"]
-        if self.adapter is not None:
-            if self.path == resolved:
-                return {"status": "loaded", "path": self.path, "alreadyLoaded": True, "engine": self.engine}
-            raise RuntimeError("Un autre modèle est déjà chargé. Déchargez-le avant d’en charger un autre.")
-        adapter_type = ENGINE_ADAPTERS.get(inspected["engine"])
+        engine = inspected["engine"]
+        if resolved in self.paths.values():
+            return {"status": "loaded", "path": resolved, "alreadyLoaded": True, "engine": engine,
+                    "loadedModels": self.loaded_models(), "memory": system_memory()}
+        if engine in self.adapters:
+            raise RuntimeError(f"Un modèle {engine} est déjà chargé ({self.paths[engine]}). Déchargez-le avant de le remplacer.")
+        adapter_type = ENGINE_ADAPTERS.get(engine)
         if adapter_type is None:
-            raise RuntimeError(f"Moteur non pris en charge : {inspected['engine']}")
+            raise RuntimeError(f"Moteur non pris en charge : {engine}")
         memory_before = system_memory()
         if memory_before:
             estimated_need = max(512 * 1024 * 1024, int(inspected["totalBytes"] * 1.5))
             if memory_before["availableBytes"] < estimated_need:
                 raise RuntimeError(
                     f"Mémoire insuffisante : environ {memory_before['availableBytes'] // (1024 * 1024)} Mo disponibles, "
-                    f"{estimated_need // (1024 * 1024)} Mo estimés nécessaires. Fermez des applications ou libérez de la RAM, puis réessayez."
+                    f"{estimated_need // (1024 * 1024)} Mo estimés nécessaires. Les modèles déjà chargés restent prêts; "
+                    "déchargez-en un ou utilisez un modèle plus léger."
                 )
         adapter = adapter_type()
         try:
@@ -303,39 +326,69 @@ class ModelRuntime:
             if isinstance(exc, MemoryError) or any(token in message.lower() for token in ("out of memory", "not enough memory", "cannot allocate memory", "defaultcpuallocator")):
                 raise RuntimeError(f"Mémoire insuffisante pendant le chargement du modèle : {message}. Fermez des applications, déchargez un autre modèle ou utilisez un modèle plus petit.") from exc
             raise
-        self.adapter, self.path, self.engine = adapter, resolved, inspected["engine"]
-        result = {"status": "loaded", "path": resolved, "alreadyLoaded": False, "engine": self.engine, "device": "cpu", "memory": system_memory()}
-        if self.engine == FASTER_WHISPER_ID:
+        self.adapters[engine] = adapter
+        self.paths[engine] = resolved
+        result = {"status": "loaded", "path": resolved, "alreadyLoaded": False, "engine": engine,
+                  "device": "cpu", "loadedModels": self.loaded_models(), "memory": system_memory()}
+        if engine == FASTER_WHISPER_ID:
             result["computeType"] = "int8"
         return result
 
     def transcribe(self, audio_path: str, language: str | None = None, task: str = "transcribe") -> dict[str, Any]:
-        if not isinstance(self.adapter, FasterWhisperAdapter):
-            raise RuntimeError("Le modèle chargé ne prend pas en charge la transcription ASR.")
+        adapter = self.adapters.get(FASTER_WHISPER_ID)
+        if not isinstance(adapter, FasterWhisperAdapter):
+            raise RuntimeError("Chargez d’abord un modèle ASR Faster-Whisper.")
         audio = Path(audio_path).expanduser()
-        if not audio.is_file() or not _is_readable_file(audio)[0]:
+        if not audio.is_file():
             raise RuntimeError("Le fichier audio de test est absent, vide ou illisible.")
-        return self.adapter.transcribe(str(audio), language, task)
+        try:
+            with audio.open("rb") as audio_file:
+                has_content = bool(audio_file.read(1))
+        except OSError as exc:
+            raise RuntimeError(f"Le fichier audio de test est illisible : {exc}") from exc
+        if not has_content:
+            raise RuntimeError("Le fichier audio de test est absent, vide ou illisible.")
+        return adapter.transcribe(str(audio), language, task)
 
     def translate(self, text: str) -> dict[str, Any]:
-        if not isinstance(self.adapter, TransformersAdapter):
-            raise RuntimeError("Le modèle chargé ne prend pas en charge la traduction Transformers/MarianMT.")
-        return self.adapter.translate(text)
+        adapter = self.adapters.get(TRANSFORMERS_ID)
+        if not isinstance(adapter, TransformersAdapter):
+            raise RuntimeError("Chargez d’abord un modèle de traduction Transformers/MarianMT.")
+        return adapter.translate(text)
 
     def synthesize(self, text: str) -> dict[str, Any]:
-        if not isinstance(self.adapter, PiperAdapter):
-            raise RuntimeError("Le modèle chargé ne prend pas en charge la synthèse vocale Piper.")
-        return self.adapter.synthesize(text)
+        adapter = self.adapters.get(PIPER_ID)
+        if not isinstance(adapter, PiperAdapter):
+            raise RuntimeError("Chargez d’abord un modèle de synthèse Piper.")
+        return adapter.synthesize(text)
 
-    def unload(self) -> dict[str, Any]:
-        if self.adapter is None:
-            return {"status": "unloaded", "alreadyUnloaded": True}
-        self.adapter.unload()
-        self.adapter = None
-        self.path = None
-        self.engine = None
-        return {"status": "unloaded", "alreadyUnloaded": False}
+    def process_dubbing_file(self, audio_path: str, language: str | None = None) -> dict[str, Any]:
+        """Run one real file through ASR -> MT -> TTS in order on the CPU worker."""
+        from time import perf_counter
+        started = perf_counter()
+        transcription = self.transcribe(audio_path, language)
+        asr_ms = round((perf_counter() - started) * 1000)
+        if not transcription["text"].strip():
+            raise RuntimeError("Aucune parole reconnue; traduction et synthèse non lancées.")
+        if len(transcription["text"]) > MAX_SYNTHESIS_TEXT:
+            raise RuntimeError(f"L’extrait a produit plus de {MAX_SYNTHESIS_TEXT} caractères reconnus; choisis un extrait plus court pour ce premier test de chaîne.")
+        stage = perf_counter()
+        translation = self.translate(transcription["text"])
+        translation_ms = round((perf_counter() - stage) * 1000)
+        stage = perf_counter()
+        speech = self.synthesize(translation["translatedText"])
+        tts_ms = round((perf_counter() - stage) * 1000)
+        return {"status": "completed", "transcription": transcription, "translation": translation,
+                "speech": speech, "timingsMs": {"asr": asr_ms, "translation": translation_ms,
+                "tts": tts_ms, "total": round((perf_counter() - started) * 1000)}}
 
+    def unload(self, model_path: str | None = None) -> dict[str, Any]:
+        engines = [engine for engine, path in self.paths.items() if model_path is None or path == model_path]
+        for engine in engines:
+            self.adapters.pop(engine).unload()
+            self.paths.pop(engine, None)
+        return {"status": "unloaded", "alreadyUnloaded": not engines,
+                "unloadedEngines": engines, "loadedModels": self.loaded_models(), "memory": system_memory()}
 
 def serve() -> int:
     runtime = ModelRuntime()
@@ -348,7 +401,7 @@ def serve() -> int:
             if command == "inspect":
                 response = inspect_model(str(request.get("path", "")), request.get("adapterHint"), request.get("categoryHint"))
             elif command == "memory":
-                response = system_memory()
+                response = {**(system_memory() or {}), "loadedModels": runtime.loaded_models()}
             elif command == "load":
                 response = runtime.load(str(request.get("path", "")), request.get("adapterHint"))
             elif command == "transcribe":
@@ -357,8 +410,10 @@ def serve() -> int:
                 response = runtime.translate(str(request.get("text", "")))
             elif command == "synthesize":
                 response = runtime.synthesize(str(request.get("text", "")))
+            elif command == "process_dubbing_file":
+                response = runtime.process_dubbing_file(str(request.get("audioPath", "")), request.get("language"))
             elif command == "unload":
-                response = runtime.unload()
+                response = runtime.unload(request.get("path"))
             elif command == "shutdown":
                 runtime.unload()
                 print(json.dumps({"ok": True, "status": "stopped"}), flush=True)

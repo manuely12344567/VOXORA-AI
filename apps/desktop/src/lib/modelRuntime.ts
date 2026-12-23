@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { ModelDiagnosticJournal, ModelInspection, ModelMemorySnapshot, ModelSpeechSynthesis, ModelTranscription, ModelTranslation } from './types';
+import type { ModelDiagnosticJournal, ModelDubbingFileResult, ModelInspection, ModelMemorySnapshot, ModelSpeechSynthesis, ModelTranscription, ModelTranslation } from './types';
 
 function assertDesktop(): void {
   if (!isTauri()) throw new Error('La gestion des dossiers et l’inférence nécessitent le shell VOXORA AI installé.');
@@ -40,9 +40,9 @@ export async function loadModel(path: string, adapterHint?: string): Promise<{ s
   return invoke('load_model', { path, adapterHint: adapterHint || null });
 }
 
-export async function unloadModel(): Promise<{ status: 'unloaded'; alreadyUnloaded: boolean }> {
+export async function unloadModel(path?: string): Promise<{ status: 'unloaded'; alreadyUnloaded: boolean; loadedModels?: Array<{ engine: string; path: string }> }> {
   assertDesktop();
-  return invoke('unload_model');
+  return invoke('unload_model', { path: path || null });
 }
 
 export async function transcribeModelAudio(audioPath: string, language?: string): Promise<ModelTranscription> {
@@ -58,4 +58,9 @@ export async function translateModelText(text: string): Promise<ModelTranslation
 export async function synthesizeModelSpeech(text: string): Promise<ModelSpeechSynthesis> {
   assertDesktop();
   return invoke<ModelSpeechSynthesis>('synthesize_model_speech', { text });
+}
+
+export async function processDubbingFile(audioPath: string, language = 'en'): Promise<ModelDubbingFileResult> {
+  assertDesktop();
+  return invoke<ModelDubbingFileResult>('process_dubbing_file', { audioPath, language });
 }

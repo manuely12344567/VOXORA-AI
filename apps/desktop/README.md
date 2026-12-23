@@ -9,7 +9,7 @@ Le gestionnaire sépare un inventaire générique des dossiers (parcours récurs
 - **TTS — Piper/ONNX Runtime** : détecte la paire de fichiers ONNX et sidecar JSON associée, quel que soit le nom de la voix.
 - Voice Cloning, VAD et Other sont proposés comme groupes réservés aux prochains adaptateurs.
 
-Les règles et composants obligatoires/facultatifs sont déclarés par les adaptateurs de famille dans `model_engine/model_registry.py`. Les runtimes d’inférence sont isolés par moteur dans `model_engine/voxora_engine.py`. Une seule instance de modèle est chargée à la fois pour contenir l’usage RAM; une estimation de mémoire est vérifiée avant chargement, les erreurs d’allocation sont explicites et la bibliothèque affiche la RAM disponible périodiquement.
+Les règles et composants obligatoires/facultatifs sont déclarés par les adaptateurs de famille dans `model_engine/model_registry.py`. Les runtimes sont isolés par moteur dans `model_engine/voxora_engine.py`; un modèle ASR, un modèle de traduction et un modèle TTS peuvent rester résidents indépendamment. Le worker traite les requêtes une à une sur CPU; charger plusieurs modèles ne lance donc pas leurs inférences en parallèle. Une estimation de mémoire est vérifiée avant chaque chargement et un modèle peut être déchargé sans retirer les autres.
 
 ## Importation
 
@@ -28,6 +28,12 @@ Le manifeste comprend identifiant stable du dossier, nom, catégorie, architectu
 La bibliothèque propose **Afficher le journal temporaire**, **Actualiser**, **Copier** et **Effacer**. Le moteur écrit les requêtes, résultats d’inspection, composants manquants, dépendances, erreurs et traceback Python dans un fichier JSONL sous le dossier temporaire du système (`VOXORA-AI/model-manager.jsonl`). La taille est limitée à environ 2 Mio; les 300 derniers événements sont affichés. Les commandes de traduction/synthèse n’enregistrent pas le texte ni les octets audio; le journal peut contenir les chemins locaux sélectionnés, les noms de fichiers, versions et messages d’erreur. Vérifie le contenu avant de le partager.
 
 Le journal sert à capturer des expériences reproductibles : commencer par effacer les anciens événements, lancer une seule importation ou vérification en échec, actualiser le journal, puis copier les événements `worker_request_started/completed/failed` et `python_stderr`. Les modèles source ne sont ni modifiés ni copiés automatiquement.
+
+## Premier essai de chaîne ASR → traduction → TTS
+
+Charge un modèle Faster-Whisper, un modèle Transformers/MarianMT et une voix Piper (un par rôle), puis utilise **Essai de la chaîne complète** dans Bibliothèque IA sur un court fichier audio. Le worker garde les modèles résidents, mais traite chaque étape successivement sur CPU; l’interface affiche les durées ASR, traduction, Piper et total. Le fichier est limité à 30 Mio pour ce test et l’audio généré est séparé de la source.
+
+Cet essai valide la chaîne réelle sur un fichier local; il ne connecte pas encore la capture de l’extension à l’inférence en continu. La session de capture reste le prototype séparé décrit dans `apps/browser-extension/prototype/README.md`, avec récepteur lancé manuellement et secret de jumelage affiché dans son terminal.
 
 ## Vérification
 

@@ -13,10 +13,10 @@ import { SettingsPage } from './pages/SettingsPage';
 import { StatusPill } from './components/Primitives';
 import { readSettings, saveSettings } from './lib/settings';
 import { managedModelFromInspection, readManagedModels, saveManagedModels } from './lib/models';
-import { copyModelToLibrary, inspectModelDirectory, loadModel, synthesizeModelSpeech, transcribeModelAudio, translateModelText, unloadModel } from './lib/modelRuntime';
+import { copyModelToLibrary, inspectModelDirectory, loadModel, processDubbingFile, synthesizeModelSpeech, transcribeModelAudio, translateModelText, unloadModel } from './lib/modelRuntime';
 import { setOriginalMix } from './lib/receiver';
 import { useReceiverHealth } from './lib/useReceiverHealth';
-import type { ManagedModel, ModelInspection, ModelSpeechSynthesis, ModelTranscription, ModelTranslation, PageId, UserSettings } from './lib/types';
+import type { ManagedModel, ModelDubbingFileResult, ModelInspection, ModelSpeechSynthesis, ModelTranscription, ModelTranslation, PageId, UserSettings } from './lib/types';
 import './styles.css';
 
 const NAV_ITEMS: { id: PageId; label: string; icon: LucideIcon }[] = [
@@ -153,10 +153,10 @@ export function App() {
   const loadManagedModel = async (model: ManagedModel) => {
     persistManagedModels(models.map((entry) => entry.id === model.id ? { ...entry, status: 'loading' } : entry));
     try {
-      await loadModel(model.path, model.engine === 'unknown' ? undefined : model.engine);
+      const loaded = await loadModel(model.path, model.engine === 'unknown' ? undefined : model.engine);
       persistManagedModels(models.map((entry) => entry.id === model.id
-        ? { ...entry, status: 'loaded', loaded: true, manifest: entry.manifest ? { ...entry.manifest, loadStatus: 'loaded' } : entry.manifest }
-        : { ...entry, loaded: false, status: entry.status === 'loaded' ? 'ready_to_load' : entry.status, manifest: entry.manifest ? { ...entry.manifest, loadStatus: 'not_loaded' } : entry.manifest }));
+        ? { ...entry, engine: loaded.engine, status: 'loaded', loaded: true, manifest: entry.manifest ? { ...entry.manifest, loadStatus: 'loaded' } : entry.manifest }
+        : entry));
       setNotice(`« ${model.name} » chargé par ${model.engine} sur CPU.`);
     } catch (error) {
       persistManagedModels(models.map((entry) => entry.id === model.id ? { ...entry, status: 'error_loading', loaded: false, manifest: entry.manifest ? { ...entry.manifest, loadStatus: 'error' } : entry.manifest, errors: [error instanceof Error ? error.message : 'Erreur de chargement inconnue.'] } : entry));
@@ -164,46 +164,37 @@ export function App() {
     }
   };
 
-  const unloadManagedModel = async () => {
-    await unloadModel();
-    persistManagedModels(models.map((entry) => entry.loaded ? { ...entry, loaded: false, status: 'ready_to_load', manifest: entry.manifest ? { ...entry.manifest, loadStatus: 'not_loaded' } : entry.manifest } : entry));
-    setNotice('Modèle déchargé; le processus d’inférence a libéré sa référence au modèle.');
+  const unloadManagedModel = async (model: ManagedModel) => {
+    await unloadModel(model.path);
+    persistManagedModels(models.map((entry) => entry.id === model.id
+      ? { ...entry, loaded: false, status: 'ready_to_load', manifest: entry.manifest ? { ...entry.manifest, loadStatus: 'not_loaded' } : entry.manifest }
+      : entry));
+    setNotice(`« ${model.name} » déchargé indépendamment; les autres rôles restent prêts.`);
   };
 
   const runModelTranscription = async (audioPath: string): Promise<ModelTranscription> => {
-    try {
-      const result = await transcribeModelAudio(audioPath);
-      setNotice('Test réel d’inférence terminé.');
-      return result;
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : 'Erreur pendant la transcription.';
-      persistManagedModels(models.map((entry) => entry.loaded ? { ...entry, loaded: false, status: 'error_loading', errors: [detail] } : entry));
-      throw error;
-    }
+    const result = await transcribeModelAudio(audioPath);
+    setNotice('Test réel d’inférence terminé.');
+    return result;
   };
 
   const runModelTranslation = async (text: string): Promise<ModelTranslation> => {
-    try {
-      const result = await translateModelText(text);
-      setNotice('Traduction locale terminée.');
-      return result;
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : 'Erreur pendant la traduction.';
-      persistManagedModels(models.map((entry) => entry.loaded ? { ...entry, loaded: false, status: 'error_loading', manifest: entry.manifest ? { ...entry.manifest, loadStatus: 'not_loaded' } : entry.manifest, errors: [detail] } : entry));
-      throw error;
-    }
+    const result = await translateModelText(text);
+    setNotice('Traduction locale terminée.');
+    return result;
   };
 
   const runModelSynthesis = async (text: string): Promise<ModelSpeechSynthesis> => {
-    try {
-      const result = await synthesizeModelSpeech(text);
-      setNotice('Synthèse Piper terminée; le lecteur audio est prêt ci-dessous.');
-      return result;
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : 'Erreur pendant la synthèse vocale.';
-      persistManagedModels(models.map((entry) => entry.loaded ? { ...entry, loaded: false, status: 'error_loading', errors: [detail] } : entry));
-      throw error;
-    }
+    const result = await synthesizeModelSpeech(text);
+    setNotice('Synthèse Piper terminée; le lecteur audio est prêt ci-dessous.');
+    return result;
+  };
+
+  const runDubbingFile = async (audioPath: string): Promise<ModelDubbingFileResult> => {
+    const language = settings.sourceLanguage === 'auto' ? undefined : settings.sourceLanguage;
+    const result = await processDubbingFile(audioPath, language);
+    setNotice(`Chaîne complète terminée en ${(result.timingsMs.total / 1000).toFixed(1).replace('.', ',')} s; consulte le détail par étape dans la bibliothèque.`);
+    return result;
   };
 
   const removeManagedModel = (model: ManagedModel) => {
@@ -218,7 +209,7 @@ export function App() {
       case 'overview': return <DashboardPage {...shared} modelCount={models.length} onNavigate={setPage} />;
       case 'studio': return <StudioPage {...shared} />;
       case 'mixer': return <MixerPage {...shared} volume={settings.originalVolume} muted={settings.originalMuted} onMixChange={updateOriginalMix} />;
-      case 'models': return <ModelsPage models={models} onImport={importModel} onVerify={verifyModel} onLoad={loadManagedModel} onUnload={unloadManagedModel} onTranscribe={runModelTranscription} onTranslate={runModelTranslation} onSynthesize={runModelSynthesis} onRemove={removeManagedModel} />;
+      case 'models': return <ModelsPage models={models} onImport={importModel} onVerify={verifyModel} onLoad={loadManagedModel} onUnload={unloadManagedModel} onTranscribe={runModelTranscription} onTranslate={runModelTranslation} onSynthesize={runModelSynthesis} onPipelineTest={runDubbingFile} onRemove={removeManagedModel} />;
       case 'history': return <HistoryPage />;
       case 'settings': return <SettingsPage settings={settings} connected={connected} onChange={updateSettings} onMixChange={updateOriginalMix} />;
       default: return null;

@@ -92,6 +92,15 @@ export interface ModelInspection {
 export interface ModelMemorySnapshot {
   totalBytes: number;
   availableBytes: number;
+  loadedModels?: Array<{ engine: string; path: string }>;
+}
+
+export interface ModelDubbingFileResult {
+  status: 'completed';
+  transcription: ModelTranscription;
+  translation: ModelTranslation;
+  speech: ModelSpeechSynthesis;
+  timingsMs: { asr: number; translation: number; tts: number; total: number };
 }
 
 export interface ModelDiagnosticJournal {

@@ -445,3 +445,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .model-diagnostic-journal small { color: #7e8f9c; font-size: 8px; }
 .model-diagnostic-journal > code { color: #748593; font-size: 8px; word-break: break-all; }
 .model-diagnostic-journal pre { max-height: 360px; overflow: auto; margin: 0; padding: 10px; border: 1px solid #e2e9ed; border-radius: 6px; background: #fff; color: #354c5d; font: 8px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.pipeline-test-stages { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.pipeline-test-stages span { padding: 7px 10px; border: 1px solid #e4eaf0; border-radius: 999px; color: #8292a0; background: #f8fafc; font-size: 10px; font-weight: 700; }
+.pipeline-test-stages span.stage-ready { border-color: #bde8d3; color: #138258; background: #effaf4; }
+.pipeline-test-description { max-width: 780px; margin: 0 0 14px; color: #687d8f; font-size: 11px; line-height: 1.65; }
+.pipeline-test-timings { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; color: #52697b; font-size: 10px; }
+.pipeline-test-timings strong { color: #1878a8; }

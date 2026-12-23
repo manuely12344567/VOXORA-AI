@@ -9,7 +9,7 @@ import {
 import { EmptyState, PageHeading, SectionCard } from '../components/Primitives';
 import { clearModelDiagnostics, getModelMemoryStatus, readModelDiagnostics, recordModelDiagnostic } from '../lib/modelRuntime';
 import { adapterHintForVerification } from '../lib/models';
-import type { ManagedModel, ModelDiagnosticJournal, ModelMemorySnapshot, ModelSpeechSynthesis, ModelTranscription, ModelTranslation } from '../lib/types';
+import type { ManagedModel, ModelDiagnosticJournal, ModelDubbingFileResult, ModelMemorySnapshot, ModelSpeechSynthesis, ModelTranscription, ModelTranslation } from '../lib/types';
 
 const STATUS_LABEL: Record<ManagedModel['status'], string> = {
   imported: 'Importé', verifying: 'Vérification en cours', incomplete: 'Incomplet', incompatible: 'Incompatible',
@@ -33,16 +33,17 @@ function wavObjectUrl(encoded: string): string {
 }
 
 export function ModelsPage({
-  models, onImport, onVerify, onLoad, onUnload, onTranscribe, onTranslate, onSynthesize, onRemove,
+  models, onImport, onVerify, onLoad, onUnload, onTranscribe, onTranslate, onSynthesize, onPipelineTest, onRemove,
 }: {
   models: ManagedModel[];
   onImport: (path: string, adapterHint?: string, mode?: 'reference' | 'copy', categoryHint?: string) => Promise<void>;
   onVerify: (model: ManagedModel, adapterHint?: string) => Promise<void>;
   onLoad: (model: ManagedModel) => Promise<void>;
-  onUnload: () => Promise<void>;
+  onUnload: (model: ManagedModel) => Promise<void>;
   onTranscribe: (audioPath: string) => Promise<ModelTranscription>;
   onTranslate: (text: string) => Promise<ModelTranslation>;
   onSynthesize: (text: string) => Promise<ModelSpeechSynthesis>;
+  onPipelineTest: (audioPath: string) => Promise<ModelDubbingFileResult>;
   onRemove: (model: ManagedModel) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -60,8 +61,12 @@ export function ModelsPage({
   const [journal, setJournal] = useState<ModelDiagnosticJournal | null>(null);
   const [journalBusy, setJournalBusy] = useState(false);
   const [speechAudio, setSpeechAudio] = useState<{ url: string; result: ModelSpeechSynthesis; modelId: string } | null>(null);
+  const [pipelineTimings, setPipelineTimings] = useState<ModelDubbingFileResult['timingsMs'] | null>(null);
   const desktop = isTauri();
-  const loadedModel = models.find((model) => model.loaded);
+  const loadedAsr = models.some((model) => model.loaded && model.engine === 'faster-whisper');
+  const loadedTranslation = models.some((model) => model.loaded && model.engine === 'transformers');
+  const loadedTts = models.some((model) => model.loaded && (model.engine === 'piper-onnxruntime' || model.engine === 'piper'));
+  const pipelineReady = loadedAsr && loadedTranslation && loadedTts;
 
   useEffect(() => {
     const url = speechAudio?.url;
@@ -157,6 +162,33 @@ export function ModelsPage({
     }
   };
 
+  const choosePipelineAudio = async () => {
+    if (!desktop) return;
+    try {
+      const selected = await open({
+        directory: false, multiple: false, title: 'Choisir un court extrait audio pour la chaîne complète',
+        filters: [{ name: 'Audio', extensions: ['wav', 'mp3', 'm4a', 'flac', 'ogg', 'opus', 'webm'] }],
+      });
+      if (typeof selected !== 'string') return;
+      await run('pipeline-test', async () => {
+        setTranscription(null);
+        setTranslationResult(null);
+        setSpeechAudio(null);
+        setPipelineTimings(null);
+        const result = await onPipelineTest(selected);
+        const translationModel = models.find((model) => model.loaded && model.engine === 'transformers');
+        const ttsModel = models.find((model) => model.loaded && (model.engine === 'piper-onnxruntime' || model.engine === 'piper'));
+        setTranscription(result.transcription);
+        if (translationModel) setTranslationResult({ result: result.translation, modelId: translationModel.id });
+        if (ttsModel) setSpeechAudio({ url: wavObjectUrl(result.speech.wavBase64), result: result.speech, modelId: ttsModel.id });
+        setPipelineTimings(result.timingsMs);
+        setMessage({ kind: 'success', text: `Chaîne ASR → traduction → Piper terminée en ${(result.timingsMs.total / 1000).toFixed(1).replace('.', ',')} s. Ce test traite un fichier complet, pas encore le flux live.` });
+      });
+    } catch (error) {
+      setMessage({ kind: 'error', text: error instanceof Error ? error.message : 'Le test de la chaîne complète a échoué.' });
+    }
+  };
+
   const synthesize = (modelId: string) => run(`synthesize:${modelId}`, async () => {
     setSpeechAudio(null);
     const result = await onSynthesize(speechText);
@@ -188,7 +220,7 @@ export function ModelsPage({
   return <>
     <PageHeading eyebrow="RESSOURCES LOCALES" title="Bibliothèque IA" description="Ajoutez un dossier local, vérifiez ses composants, puis chargez le moteur adapté à sa catégorie. Aucun poids n’est téléchargé automatiquement." action={<button className="button button-primary" onClick={() => void chooseModelFolder()} disabled={!desktop || busy !== null}>{busy === 'import' ? <LoaderCircle className="spin" size={16} /> : <FolderOpen size={16} />}{busy === 'import' ? 'Analyse / importation…' : 'Sélectionner un dossier'}</button>} />
 
-    <section className="model-library-banner"><div className="model-library-symbol"><Boxes size={22} /></div><div><strong>VOXORA AI Model Manager · bibliothèques séparées par groupe.</strong><p>Un inventaire générique construit un manifeste; des adaptateurs valident Faster-Whisper, MarianMT/Transformers ou Piper. Importer n’initialise jamais les moteurs; un seul modèle est chargé à la fois pour limiter la RAM.</p></div><span className="metadata-only-badge">ASR · TR · TTS</span></section>
+    <section className="model-library-banner"><div className="model-library-symbol"><Boxes size={22} /></div><div><strong>VOXORA AI Model Manager · bibliothèques séparées par groupe.</strong><p>Un inventaire générique construit un manifeste; des adaptateurs valident Faster-Whisper, MarianMT/Transformers ou Piper. Un modèle par rôle peut rester résident; les requêtes CPU s’exécutent en séquence pour éviter de lancer trois inférences simultanées.</p></div><span className="metadata-only-badge">ASR · TR · TTS</span></section>
     {!desktop ? <div className="model-runtime-alert"><ShieldAlert size={17} /><span>Les commandes natives et l’inférence ne sont pas disponibles dans l’aperçu navigateur. Utilise le shell Tauri Windows.</span></div> : null}
     {message ? <div className={`import-message ${message.kind}`} role="status"><AlertTriangle size={16} />{message.text}<button aria-label="Fermer le message" onClick={() => setMessage(null)}>×</button></div> : null}
 
@@ -214,6 +246,19 @@ export function ModelsPage({
       <pre>{journal?.entries || 'Aucun événement journalisé pour le moment.'}</pre>
     </section> : null}
 
+    <SectionCard title="Essai de la chaîne complète" subtitle="Traitement local séquentiel sur un court fichier audio">
+      <div className="pipeline-test-stages">
+        <span className={loadedAsr ? 'stage-ready' : ''}>1 · ASR {loadedAsr ? 'prêt' : 'à charger'}</span>
+        <span className={loadedTranslation ? 'stage-ready' : ''}>2 · Traduction {loadedTranslation ? 'prête' : 'à charger'}</span>
+        <span className={loadedTts ? 'stage-ready' : ''}>3 · Piper {loadedTts ? 'prêt' : 'à charger'}</span>
+      </div>
+      <p className="pipeline-test-description">Charge un modèle par rôle dans la bibliothèque, puis sélectionne un extrait. VOXORA exécutera Whisper → MarianMT → Piper dans cet ordre, en gardant les modèles résidents mais sans lancer leurs inférences en parallèle. Cet essai traite le fichier complet; il ne constitue pas encore le doublage YouTube en direct.</p>
+      <button className="button button-primary" onClick={() => void choosePipelineAudio()} disabled={!desktop || !pipelineReady || busy !== null} title={!pipelineReady ? 'Charge un modèle ASR, un modèle de traduction et une voix Piper.' : undefined}>
+        {busy === 'pipeline-test' ? <LoaderCircle className="spin" size={15} /> : <Play size={15} />}{busy === 'pipeline-test' ? 'Traitement séquentiel…' : 'Tester ASR → traduction → Piper'}
+      </button>
+      {pipelineTimings ? <div className="pipeline-test-timings"><strong>Durée totale : {(pipelineTimings.total / 1000).toFixed(2).replace('.', ',')} s</strong><span>ASR {(pipelineTimings.asr / 1000).toFixed(2).replace('.', ',')} s · Traduction {(pipelineTimings.translation / 1000).toFixed(2).replace('.', ',')} s · Piper {(pipelineTimings.tts / 1000).toFixed(2).replace('.', ',')} s</span></div> : null}
+    </SectionCard>
+
     {transcription ? <SectionCard title="Transcription du test audio" subtitle={`${transcription.language} · ${transcription.duration.toFixed(1).replace('.', ',')} s audio · confiance langue ${(transcription.languageProbability * 100).toFixed(0)} %`}>
       <div className="transcription-result"><strong>{transcription.text || 'Aucun texte détecté dans cet audio.'}</strong>{transcription.segments.map((segment, index) => <p key={`${segment.start}-${index}`}><time>{segment.start.toFixed(2)}–{segment.end.toFixed(2)} s</time>{segment.text}</p>)}</div>
     </SectionCard> : null}
@@ -234,6 +279,7 @@ export function ModelsPage({
             const tts = model.category === 'TTS' || model.engine === 'piper-onnxruntime' || model.engine === 'piper';
             const translation = model.category === 'Translation' || model.engine === 'transformers';
             const canLoad = model.status === 'ready_to_load' || model.status === 'error_loading';
+            const roleOccupied = model.engine !== 'unknown' && models.some((entry) => entry.loaded && entry.engine === model.engine);
             const TaskIcon = tts ? Volume2 : model.category === 'ASR' ? Mic2 : Languages;
             return <article className={`managed-model-card ${active ? 'model-is-loaded' : ''}`} key={model.id}>
               <div className="managed-model-heading">
@@ -266,8 +312,8 @@ export function ModelsPage({
                 </button>
                 {active ? <>
                   {model.category === 'ASR' ? <button className="button button-outline button-small" onClick={() => void chooseAudio()} disabled={!desktop || busy !== null}><Play size={14} />Tester une transcription</button> : null}
-                  <button className="button button-danger button-small" onClick={() => void run('unload', onUnload)} disabled={busy !== null}><Power size={14} />Décharger</button>
-                </> : <button className="button button-primary button-small" onClick={() => void run(`load:${model.id}`, () => onLoad(model))} disabled={!desktop || !canLoad || busy !== null || Boolean(loadedModel)} title={!canLoad ? 'Le dossier ou ses dépendances ne sont pas prêts.' : undefined}>
+                  <button className="button button-danger button-small" onClick={() => void run(`unload:${model.id}`, () => onUnload(model))} disabled={busy !== null}><Power size={14} />Décharger</button>
+                </> : <button className="button button-primary button-small" onClick={() => void run(`load:${model.id}`, () => onLoad(model))} disabled={!desktop || !canLoad || busy !== null || roleOccupied} title={!canLoad ? 'Le dossier ou ses dépendances ne sont pas prêts.' : roleOccupied ? 'Un modèle de ce même moteur est déjà chargé; décharge-le avant de le remplacer.' : undefined}>
                   {busy === `load:${model.id}` ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />}Charger le modèle
                 </button>}
                 <button className="icon-button danger-hover" onClick={() => { if (window.confirm(`Retirer « ${model.name} » de la bibliothèque ? Les fichiers du dossier ne seront pas supprimés.`)) onRemove(model); }} disabled={active || busy !== null} aria-label={`Retirer ${model.name} de la bibliothèque`} title="Retirer la référence, sans supprimer les fichiers"><Trash2 size={15} /></button>
@@ -278,6 +324,6 @@ export function ModelsPage({
       )}
     </SectionCard>
 
-    <div className="manifest-help"><AlertTriangle size={16} /><div><strong>Adaptateurs intégrés : Faster-Whisper, Transformers/MarianMT et Piper/ONNX</strong><span>Les groupes Voice Cloning et VAD sont réservés pour les prochains adaptateurs. Les moteurs ne chargent qu’un modèle à la fois; les poids restent locaux et ne sont jamais téléchargés automatiquement.</span></div></div>
+    <div className="manifest-help"><AlertTriangle size={16} /><div><strong>Adaptateurs intégrés : Faster-Whisper, Transformers/MarianMT et Piper/ONNX</strong><span>Un modèle par moteur (ASR, traduction, TTS) peut rester chargé indépendamment. Le worker traite les tâches l’une après l’autre sur CPU; les poids restent locaux et ne sont jamais téléchargés automatiquement.</span></div></div>
   </>;
 }
