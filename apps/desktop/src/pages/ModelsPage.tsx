@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { EmptyState, PageHeading, SectionCard } from '../components/Primitives';
 import { clearModelDiagnostics, getModelMemoryStatus, readModelDiagnostics, recordModelDiagnostic } from '../lib/modelRuntime';
-import { adapterHintForVerification } from '../lib/models';
+import { adapterHintForVerification, missingPipelineRoles } from '../lib/models';
 import type { ManagedModel, ModelDiagnosticJournal, ModelDubbingFileResult, ModelMemorySnapshot, ModelSpeechSynthesis, ModelTranscription, ModelTranslation } from '../lib/types';
 
 const STATUS_LABEL: Record<ManagedModel['status'], string> = {
@@ -62,6 +62,7 @@ export function ModelsPage({
   const [journalBusy, setJournalBusy] = useState(false);
   const [speechAudio, setSpeechAudio] = useState<{ url: string; result: ModelSpeechSynthesis; modelId: string } | null>(null);
   const [pipelineTimings, setPipelineTimings] = useState<ModelDubbingFileResult['timingsMs'] | null>(null);
+  const [pipelineSelecting, setPipelineSelecting] = useState(false);
   const desktop = isTauri();
   const loadedAsr = models.some((model) => model.loaded && model.engine === 'faster-whisper');
   const loadedTranslation = models.some((model) => model.loaded && model.engine === 'transformers');
@@ -163,30 +164,48 @@ export function ModelsPage({
   };
 
   const choosePipelineAudio = async () => {
-    if (!desktop) return;
+    if (!desktop) {
+      setMessage({ kind: 'error', text: 'Le test de chaîne complète doit être lancé depuis l’application VOXORA AI installée.' });
+      return;
+    }
+    const missingRoles = missingPipelineRoles(models);
+    if (missingRoles.length) {
+      setMessage({ kind: 'info', text: `Charge d’abord les rôles manquants : ${missingRoles.join(', ')}. Les rôles déjà chargés restent en mémoire.` });
+      return;
+    }
+
+    setPipelineSelecting(true);
+    let selected: string | null;
     try {
-      const selected = await open({
+      const result = await open({
         directory: false, multiple: false, title: 'Choisir un court extrait audio pour la chaîne complète',
         filters: [{ name: 'Audio', extensions: ['wav', 'mp3', 'm4a', 'flac', 'ogg', 'opus', 'webm'] }],
       });
-      if (typeof selected !== 'string') return;
-      await run('pipeline-test', async () => {
-        setTranscription(null);
-        setTranslationResult(null);
-        setSpeechAudio(null);
-        setPipelineTimings(null);
-        const result = await onPipelineTest(selected);
-        const translationModel = models.find((model) => model.loaded && model.engine === 'transformers');
-        const ttsModel = models.find((model) => model.loaded && (model.engine === 'piper-onnxruntime' || model.engine === 'piper'));
-        setTranscription(result.transcription);
-        if (translationModel) setTranslationResult({ result: result.translation, modelId: translationModel.id });
-        if (ttsModel) setSpeechAudio({ url: wavObjectUrl(result.speech.wavBase64), result: result.speech, modelId: ttsModel.id });
-        setPipelineTimings(result.timingsMs);
-        setMessage({ kind: 'success', text: `Chaîne ASR → traduction → Piper terminée en ${(result.timingsMs.total / 1000).toFixed(1).replace('.', ',')} s. Ce test traite un fichier complet, pas encore le flux live.` });
-      });
+      selected = typeof result === 'string' ? result : null;
     } catch (error) {
-      setMessage({ kind: 'error', text: error instanceof Error ? error.message : 'Le test de la chaîne complète a échoué.' });
+      const detail = error instanceof Error ? error.message : 'Impossible d’ouvrir la sélection audio.';
+      void recordModelDiagnostic('pipeline_audio_picker', detail).catch(() => undefined);
+      setMessage({ kind: 'error', text: detail });
+      setPipelineSelecting(false);
+      return;
     }
+    setPipelineSelecting(false);
+    if (!selected) return;
+
+    await run('pipeline-test', async () => {
+      setTranscription(null);
+      setTranslationResult(null);
+      setSpeechAudio(null);
+      setPipelineTimings(null);
+      const result = await onPipelineTest(selected);
+      const translationModel = models.find((model) => model.loaded && model.engine === 'transformers');
+      const ttsModel = models.find((model) => model.loaded && (model.engine === 'piper-onnxruntime' || model.engine === 'piper'));
+      setTranscription(result.transcription);
+      if (translationModel) setTranslationResult({ result: result.translation, modelId: translationModel.id });
+      if (ttsModel) setSpeechAudio({ url: wavObjectUrl(result.speech.wavBase64), result: result.speech, modelId: ttsModel.id });
+      setPipelineTimings(result.timingsMs);
+      setMessage({ kind: 'success', text: `Chaîne ASR → traduction → Piper terminée en ${(result.timingsMs.total / 1000).toFixed(1).replace('.', ',')} s. Ce test traite un fichier complet, pas encore le flux live.` });
+    });
   };
 
   const synthesize = (modelId: string) => run(`synthesize:${modelId}`, async () => {
@@ -253,8 +272,8 @@ export function ModelsPage({
         <span className={loadedTts ? 'stage-ready' : ''}>3 · Piper {loadedTts ? 'prêt' : 'à charger'}</span>
       </div>
       <p className="pipeline-test-description">Charge un modèle par rôle dans la bibliothèque, puis sélectionne un extrait. VOXORA exécutera Whisper → MarianMT → Piper dans cet ordre, en gardant les modèles résidents mais sans lancer leurs inférences en parallèle. Cet essai traite le fichier complet; il ne constitue pas encore le doublage YouTube en direct.</p>
-      <button className="button button-primary" onClick={() => void choosePipelineAudio()} disabled={!desktop || !pipelineReady || busy !== null} title={!pipelineReady ? 'Charge un modèle ASR, un modèle de traduction et une voix Piper.' : undefined}>
-        {busy === 'pipeline-test' ? <LoaderCircle className="spin" size={15} /> : <Play size={15} />}{busy === 'pipeline-test' ? 'Traitement séquentiel…' : 'Tester ASR → traduction → Piper'}
+      <button className="button button-primary" onClick={() => void choosePipelineAudio()} disabled={!desktop || busy !== null || pipelineSelecting} title={!pipelineReady ? 'Au clic, VOXORA indiquera les rôles qu’il reste à charger.' : undefined}>
+        {pipelineSelecting || busy === 'pipeline-test' ? <LoaderCircle className="spin" size={15} /> : <Play size={15} />}{pipelineSelecting ? 'Sélection du fichier audio…' : busy === 'pipeline-test' ? 'Traitement séquentiel…' : 'Tester ASR → traduction → Piper'}
       </button>
       {pipelineTimings ? <div className="pipeline-test-timings"><strong>Durée totale : {(pipelineTimings.total / 1000).toFixed(2).replace('.', ',')} s</strong><span>ASR {(pipelineTimings.asr / 1000).toFixed(2).replace('.', ',')} s · Traduction {(pipelineTimings.translation / 1000).toFixed(2).replace('.', ',')} s · Piper {(pipelineTimings.tts / 1000).toFixed(2).replace('.', ',')} s</span></div> : null}
     </SectionCard>

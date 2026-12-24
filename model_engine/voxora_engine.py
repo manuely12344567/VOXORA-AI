@@ -366,18 +366,24 @@ class ModelRuntime:
         """Run one real file through ASR -> MT -> TTS in order on the CPU worker."""
         from time import perf_counter
         started = perf_counter()
+        print("pipeline stage=asr state=started", file=sys.stderr, flush=True)
         transcription = self.transcribe(audio_path, language)
         asr_ms = round((perf_counter() - started) * 1000)
+        print(f"pipeline stage=asr state=completed durationMs={asr_ms}", file=sys.stderr, flush=True)
         if not transcription["text"].strip():
             raise RuntimeError("Aucune parole reconnue; traduction et synthèse non lancées.")
         if len(transcription["text"]) > MAX_SYNTHESIS_TEXT:
             raise RuntimeError(f"L’extrait a produit plus de {MAX_SYNTHESIS_TEXT} caractères reconnus; choisis un extrait plus court pour ce premier test de chaîne.")
         stage = perf_counter()
+        print("pipeline stage=translation state=started", file=sys.stderr, flush=True)
         translation = self.translate(transcription["text"])
         translation_ms = round((perf_counter() - stage) * 1000)
+        print(f"pipeline stage=translation state=completed durationMs={translation_ms}", file=sys.stderr, flush=True)
         stage = perf_counter()
+        print("pipeline stage=tts state=started", file=sys.stderr, flush=True)
         speech = self.synthesize(translation["translatedText"])
         tts_ms = round((perf_counter() - stage) * 1000)
+        print(f"pipeline stage=tts state=completed durationMs={tts_ms}", file=sys.stderr, flush=True)
         return {"status": "completed", "transcription": transcription, "translation": translation,
                 "speech": speech, "timingsMs": {"asr": asr_ms, "translation": translation_ms,
                 "tts": tts_ms, "total": round((perf_counter() - started) * 1000)}}

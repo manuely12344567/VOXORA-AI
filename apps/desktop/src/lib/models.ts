@@ -77,6 +77,15 @@ export function adapterHintForVerification(model: Pick<ManagedModel, 'engine'>, 
   return selectedAdapter === 'auto' ? undefined : selectedAdapter;
 }
 
+export function missingPipelineRoles(models: Pick<ManagedModel, 'engine' | 'loaded'>[]): string[] {
+  const engines = new Set(models.filter((model) => model.loaded).map((model) => model.engine));
+  return [
+    !engines.has('faster-whisper') ? 'ASR / Faster-Whisper' : '',
+    !engines.has('transformers') ? 'traduction / MarianMT' : '',
+    !engines.has('piper-onnxruntime') && !engines.has('piper') ? 'TTS / Piper' : '',
+  ].filter(Boolean);
+}
+
 export function managedModelFromInspection(id: string, name: string, inspection: ModelInspection): ManagedModel {
   return {
     id,

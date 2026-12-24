@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, readSettings } from './settings';
-import { adapterHintForVerification, managedModelFromInspection, parseModelManifest, readManagedModels, readStoredModels } from './models';
+import { adapterHintForVerification, managedModelFromInspection, missingPipelineRoles, parseModelManifest, readManagedModels, readStoredModels } from './models';
 
 const memory = (value: string | null) => ({ getItem: () => value });
 const manifest = {
@@ -44,6 +44,15 @@ describe('gestion des dossiers locaux', () => {
     expect(adapterHintForVerification({ engine: 'faster-whisper' }, 'piper-onnxruntime')).toBe('faster-whisper');
     expect(adapterHintForVerification({ engine: 'unknown' }, 'piper-onnxruntime')).toBe('piper-onnxruntime');
     expect(adapterHintForVerification({ engine: 'unknown' }, 'auto')).toBeUndefined();
+  });
+
+  it('énumère précisément les rôles manquants de la chaîne complète', () => {
+    expect(missingPipelineRoles([])).toEqual(['ASR / Faster-Whisper', 'traduction / MarianMT', 'TTS / Piper']);
+    expect(missingPipelineRoles([
+      { engine: 'faster-whisper', loaded: true },
+      { engine: 'transformers', loaded: true },
+      { engine: 'piper-onnxruntime', loaded: true },
+    ])).toEqual([]);
   });
 
   const inspection = {
