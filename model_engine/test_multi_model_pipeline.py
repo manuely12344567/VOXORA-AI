@@ -60,6 +60,29 @@ class MultiModelPipelineTests(unittest.TestCase):
             engine.FASTER_WHISPER_ID, engine.PIPER_ID,
         })
 
+    def test_transcript_chunking_keeps_complete_sentences_together_when_possible(self):
+        text = "First sentence. Second sentence. Third?"
+        transcription = {"text": text, "segments": [
+            {"text": "First sentence. Second "},
+            {"text": "sentence. Third?"},
+        ]}
+
+        chunks = engine.chunk_transcript_text(transcription, max_chars=34)
+
+        self.assertEqual(chunks, ["First sentence. Second sentence.", "Third?"])
+        self.assertEqual(" ".join(chunks), text)
+        self.assertTrue(all(len(chunk) <= 34 for chunk in chunks))
+
+    def test_oversized_sentence_fallback_preserves_words_and_following_sentence(self):
+        long_sentence = "This " + "word " * 80 + "ends."
+        text = long_sentence + " Next sentence."
+
+        chunks = engine.chunk_transcript_text({"text": text}, max_chars=50)
+
+        self.assertTrue(all(len(chunk) <= 50 for chunk in chunks))
+        self.assertEqual(" ".join(chunks).split(), text.split())
+        self.assertEqual(chunks[-1], "Next sentence.")
+
     def test_pipeline_runs_asr_then_translation_then_tts(self):
         for path in ("asr", "mt", "tts"):
             self.runtime.load(path)

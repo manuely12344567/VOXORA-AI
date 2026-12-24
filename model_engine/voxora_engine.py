@@ -67,8 +67,69 @@ def system_memory() -> dict[str, int] | None:
         return None
 
 
+def _split_transcript_sentences(text: str) -> list[str]:
+    """Split at likely sentence endings while retaining punctuation and all words."""
+    normalized = " ".join(text.split())
+    if not normalized:
+        return []
+
+    abbreviations = {"mr.", "mrs.", "ms.", "dr.", "prof.", "e.g.", "i.e."}
+    sentences: list[str] = []
+    start = 0
+    index = 0
+    while index < len(normalized):
+        if normalized[index] not in ".!?…":
+            index += 1
+            continue
+        if (normalized[index] == "." and index > 0 and index + 1 < len(normalized)
+                and normalized[index - 1].isdigit() and normalized[index + 1].isdigit()):
+            index += 1
+            continue
+
+        end = index + 1
+        while end < len(normalized) and normalized[end] in "\\\"'”’)]}":
+            end += 1
+        if end < len(normalized) and not normalized[end].isspace():
+            index += 1
+            continue
+        candidate = normalized[start:end].strip()
+        last_word = candidate.lower().split()[-1] if candidate else ""
+        if last_word in abbreviations:
+            index = end
+            continue
+        if candidate:
+            sentences.append(candidate)
+        start = end
+        while start < len(normalized) and normalized[start].isspace():
+            start += 1
+        index = start
+
+    trailing = normalized[start:].strip()
+    if trailing:
+        sentences.append(trailing)
+    return sentences
+
+
+def _split_oversized_text(text: str, max_chars: int) -> list[str]:
+    """Split an unusually long sentence at whitespace, hard-splitting only long tokens."""
+    chunks: list[str] = []
+    current = ""
+    for word in text.split():
+        pieces = [word[index:index + max_chars] for index in range(0, len(word), max_chars)]
+        for piece in pieces:
+            candidate = f"{current} {piece}".strip()
+            if current and len(candidate) > max_chars:
+                chunks.append(current)
+                current = piece
+            else:
+                current = candidate
+    if current:
+        chunks.append(current)
+    return chunks
+
+
 def chunk_transcript_text(transcription: dict[str, Any], max_chars: int = 300) -> list[str]:
-    """Pack Whisper's ordered segments into bounded, word-preserving MT/TTS chunks."""
+    """Pack complete sentences into bounded MT/TTS chunks where possible."""
     if max_chars < 1:
         raise ValueError("La taille d’un segment doit être positive.")
     segments = transcription.get("segments")
@@ -76,18 +137,22 @@ def chunk_transcript_text(transcription: dict[str, Any], max_chars: int = 300) -
     if not any(source_parts):
         source_parts = [str(transcription.get("text", "")).strip()]
 
+    sentences = _split_transcript_sentences(" ".join(part for part in source_parts if part))
     chunks: list[str] = []
     current = ""
-    for part in source_parts:
-        for word in part.split():
-            pieces = [word[index:index + max_chars] for index in range(0, len(word), max_chars)]
-            for piece in pieces:
-                candidate = f"{current} {piece}".strip()
-                if current and len(candidate) > max_chars:
-                    chunks.append(current)
-                    current = piece
-                else:
-                    current = candidate
+    for sentence in sentences:
+        if len(sentence) > max_chars:
+            if current:
+                chunks.append(current)
+                current = ""
+            chunks.extend(_split_oversized_text(sentence, max_chars))
+            continue
+        candidate = f"{current} {sentence}".strip()
+        if current and len(candidate) > max_chars:
+            chunks.append(current)
+            current = sentence
+        else:
+            current = candidate
     if current:
         chunks.append(current)
     return chunks
