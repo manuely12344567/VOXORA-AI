@@ -22,6 +22,9 @@ FASTER_WHISPER_ID = "faster-whisper"
 TRANSFORMERS_ID = "transformers"
 PIPER_ID = "piper-onnxruntime"
 MAX_SYNTHESIS_TEXT = 1000
+MAX_PIPELINE_SOURCE_CHARS = 30_000
+PIPELINE_CHUNK_CHARS = 300
+PIPELINE_SPEECH_GAP_MS = 100
 
 try:
     from model_registry import ModelRegistry
@@ -62,6 +65,32 @@ def system_memory() -> dict[str, int] | None:
         return {"totalBytes": int(page_size * total_pages), "availableBytes": int(page_size * available_pages)}
     except (AttributeError, OSError, ValueError):
         return None
+
+
+def chunk_transcript_text(transcription: dict[str, Any], max_chars: int = 300) -> list[str]:
+    """Pack Whisper's ordered segments into bounded, word-preserving MT/TTS chunks."""
+    if max_chars < 1:
+        raise ValueError("La taille d’un segment doit être positive.")
+    segments = transcription.get("segments")
+    source_parts = [str(segment.get("text", "")).strip() for segment in segments or [] if isinstance(segment, dict)]
+    if not any(source_parts):
+        source_parts = [str(transcription.get("text", "")).strip()]
+
+    chunks: list[str] = []
+    current = ""
+    for part in source_parts:
+        for word in part.split():
+            pieces = [word[index:index + max_chars] for index in range(0, len(word), max_chars)]
+            for piece in pieces:
+                candidate = f"{current} {piece}".strip()
+                if current and len(candidate) > max_chars:
+                    chunks.append(current)
+                    current = piece
+                else:
+                    current = candidate
+    if current:
+        chunks.append(current)
+    return chunks
 
 
 def inspect_model(model_path: str, adapter_hint: str | None = None, category_hint: str | None = None) -> dict[str, Any]:
@@ -362,31 +391,100 @@ class ModelRuntime:
             raise RuntimeError("Chargez d’abord un modèle de synthèse Piper.")
         return adapter.synthesize(text)
 
+    def _combine_speech_segments(self, parts: list[dict[str, Any]], text: str) -> dict[str, Any]:
+        if not parts:
+            raise RuntimeError("La synthèse n’a produit aucun segment audio.")
+        decoded: list[bytes] = []
+        format_params: tuple[int, int, int, str, str] | None = None
+        total_frames = 0
+        for part in parts:
+            try:
+                wav_bytes = base64.b64decode(part["wavBase64"], validate=True)
+                with wave.open(io.BytesIO(wav_bytes), "rb") as wav_file:
+                    current_format = (wav_file.getnchannels(), wav_file.getsampwidth(), wav_file.getframerate(),
+                                      wav_file.getcomptype(), wav_file.getcompname())
+                    frames = wav_file.readframes(wav_file.getnframes())
+            except (KeyError, ValueError, wave.Error) as exc:
+                raise RuntimeError(f"Segment WAV Piper invalide : {exc}") from exc
+            if format_params is None:
+                format_params = current_format
+            elif current_format != format_params:
+                raise RuntimeError("Les segments Piper n’ont pas tous le même format audio.")
+            decoded.append(frames)
+            total_frames += len(frames) // (current_format[0] * current_format[1])
+
+        assert format_params is not None
+        channels, sample_width, sample_rate, compression, compression_name = format_params
+        if compression != "NONE" or sample_rate <= 0 or sample_width <= 0:
+            raise RuntimeError("Format WAV Piper non pris en charge pour l’assemblage.")
+        gap_frames = sample_rate * PIPELINE_SPEECH_GAP_MS // 1000
+        silence = bytes(gap_frames * channels * sample_width)
+        combined = io.BytesIO()
+        with wave.open(combined, "wb") as output:
+            output.setnchannels(channels)
+            output.setsampwidth(sample_width)
+            output.setframerate(sample_rate)
+            output.setcomptype(compression, compression_name)
+            for index, frames in enumerate(decoded):
+                if index:
+                    output.writeframesraw(silence)
+                    total_frames += gap_frames
+                output.writeframesraw(frames)
+            output.writeframes(b"")
+        wav_bytes = combined.getvalue()
+        return {"status": "usable", "engine": PIPER_ID, "text": text,
+                "sampleRate": sample_rate, "channels": channels,
+                "duration": total_frames / sample_rate,
+                "wavBase64": base64.b64encode(wav_bytes).decode("ascii")}
+
     def process_dubbing_file(self, audio_path: str, language: str | None = None) -> dict[str, Any]:
-        """Run one real file through ASR -> MT -> TTS in order on the CPU worker."""
+        """Run a file through ASR, then each bounded text segment through MT -> TTS in order."""
         from time import perf_counter
         started = perf_counter()
         print("pipeline stage=asr state=started", file=sys.stderr, flush=True)
         transcription = self.transcribe(audio_path, language)
         asr_ms = round((perf_counter() - started) * 1000)
         print(f"pipeline stage=asr state=completed durationMs={asr_ms}", file=sys.stderr, flush=True)
-        if not transcription["text"].strip():
+        source_text = str(transcription.get("text", "")).strip()
+        if not source_text:
             raise RuntimeError("Aucune parole reconnue; traduction et synthèse non lancées.")
-        if len(transcription["text"]) > MAX_SYNTHESIS_TEXT:
-            raise RuntimeError(f"L’extrait a produit plus de {MAX_SYNTHESIS_TEXT} caractères reconnus; choisis un extrait plus court pour ce premier test de chaîne.")
-        stage = perf_counter()
-        print("pipeline stage=translation state=started", file=sys.stderr, flush=True)
-        translation = self.translate(transcription["text"])
-        translation_ms = round((perf_counter() - stage) * 1000)
-        print(f"pipeline stage=translation state=completed durationMs={translation_ms}", file=sys.stderr, flush=True)
-        stage = perf_counter()
-        print("pipeline stage=tts state=started", file=sys.stderr, flush=True)
-        speech = self.synthesize(translation["translatedText"])
-        tts_ms = round((perf_counter() - stage) * 1000)
-        print(f"pipeline stage=tts state=completed durationMs={tts_ms}", file=sys.stderr, flush=True)
+        if len(source_text) > MAX_PIPELINE_SOURCE_CHARS:
+            raise RuntimeError(f"La transcription dépasse {MAX_PIPELINE_SOURCE_CHARS} caractères pour ce test local; choisis un extrait plus court.")
+
+        chunks = chunk_transcript_text(transcription, PIPELINE_CHUNK_CHARS)
+        if not chunks:
+            raise RuntimeError("La transcription ne contient aucun segment exploitable.")
+        translated_parts: list[str] = []
+        speech_parts: list[dict[str, Any]] = []
+        translation_ms = 0
+        tts_ms = 0
+        for index, chunk in enumerate(chunks, start=1):
+            print(f"pipeline stage=translation state=started segment={index}/{len(chunks)}", file=sys.stderr, flush=True)
+            stage = perf_counter()
+            translated = self.translate(chunk)
+            translation_ms += round((perf_counter() - stage) * 1000)
+            translated_text = str(translated.get("translatedText", "")).strip()
+            if not translated_text:
+                raise RuntimeError(f"MarianMT n’a produit aucun texte au segment {index}/{len(chunks)}.")
+            if len(translated_text) > MAX_SYNTHESIS_TEXT:
+                raise RuntimeError(f"La traduction du segment {index}/{len(chunks)} dépasse la limite Piper de {MAX_SYNTHESIS_TEXT} caractères.")
+            translated_parts.append(translated_text)
+            print(f"pipeline stage=translation state=completed segment={index}/{len(chunks)}", file=sys.stderr, flush=True)
+
+            print(f"pipeline stage=tts state=started segment={index}/{len(chunks)}", file=sys.stderr, flush=True)
+            stage = perf_counter()
+            speech_parts.append(self.synthesize(translated_text))
+            tts_ms += round((perf_counter() - stage) * 1000)
+            print(f"pipeline stage=tts state=completed segment={index}/{len(chunks)}", file=sys.stderr, flush=True)
+
+        translated_text = " ".join(translated_parts)
+        translation = {"status": "usable", "engine": TRANSFORMERS_ID,
+                       "path": self.paths[TRANSFORMERS_ID], "sourceText": source_text,
+                       "translatedText": translated_text}
+        speech = self._combine_speech_segments(speech_parts, translated_text)
         return {"status": "completed", "transcription": transcription, "translation": translation,
                 "speech": speech, "timingsMs": {"asr": asr_ms, "translation": translation_ms,
-                "tts": tts_ms, "total": round((perf_counter() - started) * 1000)}}
+                "tts": tts_ms, "total": round((perf_counter() - started) * 1000), "chunkCount": len(chunks)}}
 
     def unload(self, model_path: str | None = None) -> dict[str, Any]:
         engines = [engine for engine, path in self.paths.items() if model_path is None or path == model_path]

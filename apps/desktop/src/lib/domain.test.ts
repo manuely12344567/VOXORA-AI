@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, readSettings } from './settings';
+import { readableError } from './errors';
 import { adapterHintForVerification, managedModelFromInspection, missingPipelineRoles, parseModelManifest, readManagedModels, readStoredModels } from './models';
 
 const memory = (value: string | null) => ({ getItem: () => value });
@@ -7,6 +8,14 @@ const manifest = {
   id: 'faster-whisper-base-en', name: 'Whisper Base English', task: 'transcription',
   engine: 'faster-whisper', version: '1.0.0', license: 'MIT', files: ['model.bin', 'config.json'],
 };
+
+describe('messages d’erreur natifs', () => {
+  it('préserve les erreurs rejetées comme chaînes et les messages structurés', () => {
+    expect(readableError('La transcription dépasse la limite.', 'fallback')).toBe('La transcription dépasse la limite.');
+    expect(readableError({ message: 'Mémoire insuffisante.' }, 'fallback')).toBe('Mémoire insuffisante.');
+    expect(readableError({}, 'fallback')).toBe('fallback');
+  });
+});
 
 describe('préférences locales', () => {
   it('utilise les valeurs sûres par défaut si le stockage est vide ou invalide', () => {

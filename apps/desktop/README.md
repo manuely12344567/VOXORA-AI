@@ -31,7 +31,7 @@ Le journal sert à capturer des expériences reproductibles : commencer par effa
 
 ## Premier essai de chaîne ASR → traduction → TTS
 
-Charge un modèle Faster-Whisper, un modèle Transformers/MarianMT et une voix Piper (un par rôle), puis utilise **Essai de la chaîne complète** dans Bibliothèque IA sur un court fichier audio. Le worker garde les modèles résidents, mais traite chaque étape successivement sur CPU; l’interface affiche les durées ASR, traduction, Piper et total. Le fichier est limité à 30 Mio pour ce test et l’audio généré est séparé de la source.
+Charge un modèle Faster-Whisper, un modèle Transformers/MarianMT et une voix Piper (un par rôle), puis utilise **Essai de la chaîne complète** dans Bibliothèque IA sur un court fichier audio. Le worker garde les modèles résidents, mais traite les inférences successivement sur CPU : Whisper transcrit le fichier, puis le texte est découpé en segments bornés transmis un par un à Marian puis à Piper, dans l’ordre. Les WAV Piper sont assemblés en mémoire avec une courte pause entre segments. L’interface affiche les durées ASR, traduction, Piper, nombre de segments et total. Le fichier est limité à 30 Mio pour ce test et l’audio généré est séparé de la source.
 
 Cet essai valide la chaîne réelle sur un fichier local; il ne connecte pas encore la capture de l’extension à l’inférence en continu. La session de capture reste le prototype séparé décrit dans `apps/browser-extension/prototype/README.md`, avec récepteur lancé manuellement et secret de jumelage affiché dans son terminal.
 

@@ -1,10 +1,24 @@
 """Checks simultaneous residency and ordered CPU execution for the three model roles."""
+import base64
+import io
 import tempfile
+import wave
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 import voxora_engine as engine
+
+
+def fake_speech(text):
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(22050)
+        wav_file.writeframes(bytes(440))
+    return {"wavBase64": base64.b64encode(buffer.getvalue()).decode("ascii"), "text": text,
+            "duration": 0.01, "sampleRate": 22050, "channels": 1}
 
 
 class MultiModelPipelineTests(unittest.TestCase):
@@ -56,14 +70,44 @@ class MultiModelPipelineTests(unittest.TestCase):
              patch.object(engine.TransformersAdapter, "translate", autospec=True,
                           side_effect=lambda _self, _text: (order.append("translation") or {"translatedText": "Bonjour"})), \
              patch.object(engine.PiperAdapter, "synthesize", autospec=True,
-                          side_effect=lambda _self, _text: (order.append("tts") or {"wavBase64": "AA==", "duration": 0.1})):
+                          side_effect=lambda _self, text: (order.append("tts") or fake_speech(text))):
             audio.write(b"fake-wav-data")
             audio.flush()
             result = self.runtime.process_dubbing_file(audio.name, "en")
         self.assertEqual(order, ["asr", "translation", "tts"])
         self.assertEqual(result["translation"]["translatedText"], "Bonjour")
-        self.assertEqual(result["speech"]["wavBase64"], "AA==")
+        self.assertTrue(result["speech"]["wavBase64"].startswith("UklGR"))
+        self.assertEqual(result["timingsMs"]["chunkCount"], 1)
         self.assertIn("total", result["timingsMs"])
+
+    def test_long_transcript_is_split_and_each_chunk_runs_mt_then_tts_in_order(self):
+        for path in ("asr", "mt", "tts"):
+            self.runtime.load(path)
+        order = []
+        mt_inputs = []
+        segments = [{"text": f"Phrase {index}. " + ("mot " * 60)} for index in range(8)]
+        transcription = {"text": " ".join(segment["text"] for segment in segments), "segments": segments}
+        with tempfile.NamedTemporaryFile(suffix=".wav") as audio, \
+             patch.object(engine.FasterWhisperAdapter, "transcribe", autospec=True,
+                          side_effect=lambda _self, *_args: (order.append("asr") or transcription)), \
+             patch.object(engine.TransformersAdapter, "translate", autospec=True,
+                          side_effect=lambda _self, text: (order.append("mt") or mt_inputs.append(text) or {"translatedText": f"FR: {text}"})), \
+             patch.object(engine.PiperAdapter, "synthesize", autospec=True,
+                          side_effect=lambda _self, text: (order.append("tts") or fake_speech(text))):
+            audio.write(b"fake-wav-data")
+            audio.flush()
+            result = self.runtime.process_dubbing_file(audio.name, "en")
+
+        self.assertGreater(len(transcription["text"]), 1000)
+        self.assertGreater(len(mt_inputs), 1)
+        self.assertTrue(all(len(chunk) <= engine.PIPELINE_CHUNK_CHARS for chunk in mt_inputs))
+        self.assertEqual(order, ["asr", *[stage for _ in mt_inputs for stage in ("mt", "tts")]])
+        self.assertEqual(result["timingsMs"]["chunkCount"], len(mt_inputs))
+        self.assertGreater(len(result["translation"]["translatedText"]), 1000)
+        combined = base64.b64decode(result["speech"]["wavBase64"])
+        with wave.open(io.BytesIO(combined), "rb") as wav_file:
+            self.assertEqual(wav_file.getnchannels(), 1)
+            self.assertGreater(wav_file.getnframes(), 220)
 
     def test_pipeline_stops_after_empty_transcription(self):
         for path in ("asr", "mt", "tts"):

@@ -100,7 +100,7 @@ export interface ModelDubbingFileResult {
   transcription: ModelTranscription;
   translation: ModelTranslation;
   speech: ModelSpeechSynthesis;
-  timingsMs: { asr: number; translation: number; tts: number; total: number };
+  timingsMs: { asr: number; translation: number; tts: number; total: number; chunkCount: number };
 }
 
 export interface ModelDiagnosticJournal {

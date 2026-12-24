@@ -9,6 +9,7 @@ import {
 import { EmptyState, PageHeading, SectionCard } from '../components/Primitives';
 import { clearModelDiagnostics, getModelMemoryStatus, readModelDiagnostics, recordModelDiagnostic } from '../lib/modelRuntime';
 import { adapterHintForVerification, missingPipelineRoles } from '../lib/models';
+import { readableError } from '../lib/errors';
 import type { ManagedModel, ModelDiagnosticJournal, ModelDubbingFileResult, ModelMemorySnapshot, ModelSpeechSynthesis, ModelTranscription, ModelTranslation } from '../lib/types';
 
 const STATUS_LABEL: Record<ManagedModel['status'], string> = {
@@ -86,7 +87,7 @@ export function ModelsPage({
   const refreshJournal = async () => {
     setJournalBusy(true);
     try { setJournal(await readModelDiagnostics()); }
-    catch (error) { setMessage({ kind: 'error', text: error instanceof Error ? error.message : 'Impossible de lire le journal temporaire.' }); }
+    catch (error) { setMessage({ kind: 'error', text: readableError(error, 'Impossible de lire le journal temporaire.') }); }
     finally { setJournalBusy(false); }
   };
 
@@ -110,7 +111,7 @@ export function ModelsPage({
     if (!window.confirm('Effacer les événements du journal temporaire ? Cette action ne supprime aucun modèle.')) return;
     setJournalBusy(true);
     try { await clearModelDiagnostics(); await refreshJournal(); }
-    catch (error) { setMessage({ kind: 'error', text: error instanceof Error ? error.message : 'Impossible d’effacer le journal temporaire.' }); }
+    catch (error) { setMessage({ kind: 'error', text: readableError(error, 'Impossible d’effacer le journal temporaire.') }); }
     finally { setJournalBusy(false); }
   };
 
@@ -119,7 +120,7 @@ export function ModelsPage({
     setMessage(null);
     try { await action(); }
     catch (error) {
-      const detail = error instanceof Error ? error.message : 'Opération impossible.';
+      const detail = readableError(error, 'Opération impossible.');
       void recordModelDiagnostic(label, detail).catch(() => undefined);
       setMessage({ kind: 'error', text: detail });
       if (journalVisible) void refreshJournal();
@@ -136,7 +137,7 @@ export function ModelsPage({
       const selected = await open({ directory: true, multiple: false, title: 'Choisir le dossier complet du modèle local' });
       if (typeof selected === 'string') await run('import', () => onImport(selected, adapterChoice === 'auto' ? undefined : adapterChoice, importMode, importGroup === 'auto' ? undefined : importGroup));
     } catch (error) {
-      const detail = error instanceof Error ? error.message : 'Impossible de sélectionner ce dossier.';
+      const detail = readableError(error, 'Impossible de sélectionner ce dossier.');
       void recordModelDiagnostic('model_folder_dialog', detail).catch(() => undefined);
       setMessage({ kind: 'error', text: detail });
     }
@@ -159,7 +160,7 @@ export function ModelsPage({
           : { kind: 'info', text: 'Le moteur a traité l’audio, mais n’a détecté aucun texte. Vérifie le fichier ou essaie un extrait avec de la parole claire.' });
       });
     } catch (error) {
-      setMessage({ kind: 'error', text: error instanceof Error ? error.message : 'La transcription de test a échoué.' });
+      setMessage({ kind: 'error', text: readableError(error, 'La transcription de test a échoué.') });
     }
   };
 
@@ -183,7 +184,7 @@ export function ModelsPage({
       });
       selected = typeof result === 'string' ? result : null;
     } catch (error) {
-      const detail = error instanceof Error ? error.message : 'Impossible d’ouvrir la sélection audio.';
+      const detail = readableError(error, 'Impossible d’ouvrir la sélection audio.');
       void recordModelDiagnostic('pipeline_audio_picker', detail).catch(() => undefined);
       setMessage({ kind: 'error', text: detail });
       setPipelineSelecting(false);
@@ -204,7 +205,7 @@ export function ModelsPage({
       if (translationModel) setTranslationResult({ result: result.translation, modelId: translationModel.id });
       if (ttsModel) setSpeechAudio({ url: wavObjectUrl(result.speech.wavBase64), result: result.speech, modelId: ttsModel.id });
       setPipelineTimings(result.timingsMs);
-      setMessage({ kind: 'success', text: `Chaîne ASR → traduction → Piper terminée en ${(result.timingsMs.total / 1000).toFixed(1).replace('.', ',')} s. Ce test traite un fichier complet, pas encore le flux live.` });
+      setMessage({ kind: 'success', text: `Chaîne ASR → traduction → Piper terminée en ${(result.timingsMs.total / 1000).toFixed(1).replace('.', ',')} s (${result.timingsMs.chunkCount} segments traités en ordre). Ce test traite un fichier complet, pas encore le flux live.` });
     });
   };
 
@@ -271,11 +272,12 @@ export function ModelsPage({
         <span className={loadedTranslation ? 'stage-ready' : ''}>2 · Traduction {loadedTranslation ? 'prête' : 'à charger'}</span>
         <span className={loadedTts ? 'stage-ready' : ''}>3 · Piper {loadedTts ? 'prêt' : 'à charger'}</span>
       </div>
-      <p className="pipeline-test-description">Charge un modèle par rôle dans la bibliothèque, puis sélectionne un extrait. VOXORA exécutera Whisper → MarianMT → Piper dans cet ordre, en gardant les modèles résidents mais sans lancer leurs inférences en parallèle. Cet essai traite le fichier complet; il ne constitue pas encore le doublage YouTube en direct.</p>
+      <p className="pipeline-test-description">Charge un modèle par rôle dans la bibliothèque, puis sélectionne un extrait. VOXORA exécutera Whisper → MarianMT → Piper dans cet ordre, en gardant les modèles résidents et en transmettant les segments l’un après l’autre. Cet essai traite le fichier complet; il ne constitue pas encore le doublage YouTube en direct.</p>
+      {memory && memory.availableBytes < 1200 * 1024 * 1024 ? <div className="model-runtime-alert"><AlertTriangle size={16} /><span>Il reste seulement {formatBytes(memory.availableBytes)} de RAM disponible. Le test peut être lent ou manquer de mémoire; ferme les applications non essentielles avant de continuer.</span></div> : null}
       <button className="button button-primary" onClick={() => void choosePipelineAudio()} disabled={!desktop || busy !== null || pipelineSelecting} title={!pipelineReady ? 'Au clic, VOXORA indiquera les rôles qu’il reste à charger.' : undefined}>
         {pipelineSelecting || busy === 'pipeline-test' ? <LoaderCircle className="spin" size={15} /> : <Play size={15} />}{pipelineSelecting ? 'Sélection du fichier audio…' : busy === 'pipeline-test' ? 'Traitement séquentiel…' : 'Tester ASR → traduction → Piper'}
       </button>
-      {pipelineTimings ? <div className="pipeline-test-timings"><strong>Durée totale : {(pipelineTimings.total / 1000).toFixed(2).replace('.', ',')} s</strong><span>ASR {(pipelineTimings.asr / 1000).toFixed(2).replace('.', ',')} s · Traduction {(pipelineTimings.translation / 1000).toFixed(2).replace('.', ',')} s · Piper {(pipelineTimings.tts / 1000).toFixed(2).replace('.', ',')} s</span></div> : null}
+      {pipelineTimings ? <div className="pipeline-test-timings"><strong>Durée totale : {(pipelineTimings.total / 1000).toFixed(2).replace('.', ',')} s</strong><span>{pipelineTimings.chunkCount} segments · ASR {(pipelineTimings.asr / 1000).toFixed(2).replace('.', ',')} s · Traduction {(pipelineTimings.translation / 1000).toFixed(2).replace('.', ',')} s · Piper {(pipelineTimings.tts / 1000).toFixed(2).replace('.', ',')} s</span></div> : null}
     </SectionCard>
 
     {transcription ? <SectionCard title="Transcription du test audio" subtitle={`${transcription.language} · ${transcription.duration.toFixed(1).replace('.', ',')} s audio · confiance langue ${(transcription.languageProbability * 100).toFixed(0)} %`}>
